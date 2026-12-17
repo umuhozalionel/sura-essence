@@ -20,7 +20,7 @@ import { OSMInput } from "@/components/booking-form";
 import { whatsAppHref } from "@/lib/cms/site-settings";
 import type { PricingConfig } from "@/lib/pricing";
 import {
-  FROM_PRICE_GUESTS, GUEST_GROUPS, MAX_TRIP_GUESTS, TRIP_LEAD_HOURS, fromPrice, entryInActivities, paysInUsd, requiresActivity, tripGroups, activeActivities, activityBlock, activityConflict, activityRwf, basicLunch, carDayRate, carPrice, chargesCarEntry, dayPlan, earliestTripDate, entryFee, entryFeeUsd, latestPickup, latestTripDate, lunchBudgets, lunchChoicesFor, needsParkGuide, noGuests, payingGuests, pickupMapLink, pickupTimes, startsInTime, suggestedActivity, tripActivities, tripKm,
+  FROM_PRICE_GUESTS, GUEST_GROUPS, MAX_TRIP_GUESTS, TRIP_LEAD_HOURS, fromPrice, entryInActivities, paysInUsd, requiresActivity, tripGroups, activeActivities, activityBlock, activityConflict, activityRwf, basicLunch, carDayRate, carPrice, chargesCarEntry, dayOnly, dayPlan, hasQuotedChildren, isQuotedActivity, mealsIncluded, offersGroupContact, quickPick, tripMaxGuests, earliestTripDate, entryFee, entryFeeUsd, latestPickup, latestTripDate, lunchBudgets, lunchChoicesFor, needsParkGuide, noGuests, payingGuests, pickupMapLink, pickupTimes, startsInTime, suggestedActivity, tripActivities, tripKm,
   quoteTrip, totalGuests, vehicleSeats, vehiclesFor,
   type GuestGroup, type TripId, type LunchChoice, type TripActivity, type TripGuests, type TripPackage, type TripQuote, type TripRates, type TripSelection, type TripVehicle,
 } from "@/lib/trips";
@@ -71,7 +71,7 @@ const PACKAGE_ICONS: Record<"basic" | "standard" | "premium", LucideIcon[]> = {
 const field = "h-12 bg-background border border-border rounded-xl text-base sm:text-sm font-semibold";
 const primaryButton = "rounded-xl bg-primary hover:bg-primary-hover text-white font-extrabold uppercase tracking-widest text-xs inline-flex items-center justify-center gap-2 transition-colors";
 
-function Counter({ value, label, onChange }: { value: number; label: string; onChange: (n: number) => void }) {
+function Counter({ value, label, onChange, max = MAX_TRIP_GUESTS }: { value: number; label: string; onChange: (n: number) => void; max?: number }) {
   const t = useTranslations("Trips.builder");
   const button = "h-10 w-10 lg:h-8 lg:w-8 rounded-lg border border-border bg-card flex items-center justify-center hover:border-muted-foreground/50 transition-colors disabled:opacity-30";
   return (
@@ -80,7 +80,7 @@ function Counter({ value, label, onChange }: { value: number; label: string; onC
         <Minus className="h-3.5 w-3.5" aria-hidden />
       </button>
       <span className="w-7 text-center text-sm font-extrabold tabular-nums" aria-live="polite">{value}</span>
-      <button type="button" aria-label={`${t("more")}: ${label}`} disabled={value >= MAX_TRIP_GUESTS} onClick={() => onChange(value + 1)} className={button}>
+      <button type="button" aria-label={`${t("more")}: ${label}`} disabled={value >= max} onClick={() => onChange(value + 1)} className={button}>
         <Plus className="h-3.5 w-3.5" aria-hidden />
       </button>
     </div>
@@ -210,6 +210,9 @@ export function TripBuilder({ tripId, rates, pricing, heroImage, recap = true, a
   const shown = sentQuote ?? q;
   const paying = payingGuests(guests);
   const everyone = totalGuests(guests);
+  /** The trip's group size (Admin → Trips) counts everyone together. */
+  const groupMax = tripMaxGuests(rates, tripId);
+  const counterMax = (value: number) => Math.min(MAX_TRIP_GUESTS, groupMax - everyone + value);
   // A change of guests can put an activity below the park's minimum.
   const allowedActivities = selection.activities;
   /** Camping is the night's stay, so accommodation isn't offered beside it. */
@@ -254,8 +257,8 @@ export function TripBuilder({ tripId, rates, pricing, heroImage, recap = true, a
     if (next !== pkg || stage === "packages") {
       setPkg(next);
       setVehicle(vehiclesFor(next, tripId)[0]);
-      // Basic always has its buffet. Standard starts at the lowest budget, so the first total isn't inflated.
-      setLunch(next === "basic" ? "buffet" : "chosen");
+      // Basic always has its buffet (and so does a trip whose meals come with the entry). Standard starts at the lowest budget, so the first total isn't inflated.
+      setLunch(lunchChoicesFor(next, tripId)[0]);
       setLunchBudget(budgets[0]);
     }
     setStage("build");
@@ -326,9 +329,10 @@ export function TripBuilder({ tripId, rates, pricing, heroImage, recap = true, a
       vehicle === "safari" ? t("included.safari") : t("included.fuel"),
       vehicle === "safari" && chargesCarEntry(tripId) ? t("included.carEntry") : null,
       vehicle === "safari" ? null : t("included.snacks"),
+      mealsIncluded(tripId) ? t("meals.breakfastIncluded") : null,
       lunch === "none" ? null : t(`lunch.${lunch}.name`),
       needsParkGuide(vehicle, tripId) ? t("included.guide") : null,
-      ...allowedActivities.map((a) => t(`activities.${a}.name`)),
+      ...allowedActivities.filter((a) => !isQuotedActivity(a)).map((a) => t(`activities.${a}.name`)),
     ].filter((l): l is string => l !== null);
   }
   function quotedLines() {
@@ -336,6 +340,8 @@ export function TripBuilder({ tripId, rates, pricing, heroImage, recap = true, a
       breakfast ? t("meals.breakfast") : null,
       dinner ? t("meals.dinner") : null,
       lunch === "none" && pkg !== "basic" ? t("lunch.none.quoted") : null,
+      hasQuotedChildren(guests, tripId) ? t("guestsStep.childrenQuoted") : null,
+      ...allowedActivities.filter(isQuotedActivity).map((a) => t(`activities.${a}.name`)),
       stay ? t("stay.quoted") : null,
       q.overnight ? t("summary.overnight") : null,
       selection.extraStops ? `${t("activitiesStep.stops")}: ${selection.extraStops}` : null,
@@ -455,11 +461,18 @@ export function TripBuilder({ tripId, rates, pricing, heroImage, recap = true, a
       km: format.number(tripKm(rates, tripId)), rate: rwf(dayRate ?? 0), base: rwf(carDayRate("comfort", pricing) ?? 0), usd: format.number(rates.safariCarUsd),
     })]);
     if (quote.lunch > 0) lines.push([t(`lunch.${lunch}.name`), rwf(quote.lunch)]);
+    // Meals that come with the entry (Bigogwe's farm day) are shown as included, not left out.
+    if (mealsIncluded(tripId)) {
+      lines.push([t("meals.breakfastIncluded"), t("summary.included")]);
+      if (quote.lunch === 0 && lunch === "buffet") lines.push([t("lunch.buffet.name"), t("summary.included")]);
+    }
     if (vehicle === "safari") lines.push([t("included.safari"), t("summary.included")]);
     if (quote.guide > 0) lines.push([t("included.guide"), rwf(quote.guide)]);
     if (vehicle !== "safari") lines.push([t("included.snacks"), rwf(quote.snacks)]);
     if (quote.vehicleFee > 0) lines.push([t("included.carEntry"), rwf(quote.vehicleFee)]);
     for (const { id, rwf: fee } of quote.activityFees) {
+      // An activity with no price yet is under "Team will quote", not here.
+      if (isQuotedActivity(id)) continue;
       lines.push([t(`activities.${id}.name`), fee === 0 ? t("summary.included") : rwf(fee)]);
     }
     return lines;
@@ -735,11 +748,11 @@ export function TripBuilder({ tripId, rates, pricing, heroImage, recap = true, a
                   </div>
                   <div className="flex items-center justify-between gap-2 sm:block">
                     <span className="block text-xs font-semibold text-muted-foreground sm:mb-1 sm:text-center">{t("guestsStep.adultsShort")}</span>
-                    {id ? <Counter value={guests[id].adults} label={`${t(`groups.${id}.name`)}, ${t("guestsStep.adultsShort")}`} onChange={(n) => setCount(id, "adults", n)} /> : <span className="block h-10 lg:h-8 w-24" />}
+                    {id ? <Counter value={guests[id].adults} label={`${t(`groups.${id}.name`)}, ${t("guestsStep.adultsShort")}`} max={counterMax(guests[id].adults)} onChange={(n) => setCount(id, "adults", n)} /> : <span className="block h-10 lg:h-8 w-24" />}
                   </div>
                   <div className="flex items-center justify-between gap-2 sm:block">
                     <span className="block text-xs font-semibold text-muted-foreground sm:mb-1 sm:text-center">{t("guestsStep.childrenShort")}</span>
-                    {id ? <Counter value={guests[id].children} label={`${t(`groups.${id}.name`)}, ${t("guestsStep.childrenShort")}`} onChange={(n) => setCount(id, "children", n)} /> : <span className="block h-10 lg:h-8 w-24" />}
+                    {id ? <Counter value={guests[id].children} label={`${t(`groups.${id}.name`)}, ${t("guestsStep.childrenShort")}`} max={counterMax(guests[id].children)} onChange={(n) => setCount(id, "children", n)} /> : <span className="block h-10 lg:h-8 w-24" />}
                   </div>
                   <button type="button" aria-label={t("guestsStep.remove")} disabled={nationalities.length === 1} onClick={() => removeNationality(i)}
                     className="justify-self-end h-10 w-10 lg:h-8 lg:w-8 rounded-lg border border-border bg-card inline-flex items-center justify-center hover:text-destructive disabled:opacity-30">
@@ -757,9 +770,22 @@ export function TripBuilder({ tripId, rates, pricing, heroImage, recap = true, a
               )}
               <li className="flex items-center justify-between gap-3 py-2 short:py-1 px-1">
                 <span className="text-sm font-extrabold text-foreground">{t("guestsStep.infants")}</span>
-                <Counter value={guests.infants} label={t("guestsStep.infants")} onChange={(n) => { setError(null); setGuests((g) => ({ ...g, infants: n })); }} />
+                <Counter value={guests.infants} label={t("guestsStep.infants")} max={counterMax(guests.infants)} onChange={(n) => { setError(null); setGuests((g) => ({ ...g, infants: n })); }} />
               </li>
             </ul>
+            {/* A bigger group (Bigogwe, over 6) can plan it with the team instead, cars and all. */}
+            {offersGroupContact(everyone, rates, tripId) && (
+              <div className="mt-3 rounded-xl border border-dashed border-primary/60 bg-primary/5 p-3 flex flex-wrap items-center justify-between gap-3">
+                <span className="min-w-0">
+                  <span className="block text-sm font-extrabold text-foreground">{t("guestsStep.groupTitle", { count: everyone })}</span>
+                  <span className="block text-xs text-muted-foreground">{t("guestsStep.groupNote")}</span>
+                </span>
+                <a href={whatsAppHref(contact.whatsapp, t("guestsStep.groupWhatsapp", { count: everyone }))} target="_blank" rel="noopener noreferrer"
+                  className={`min-h-10 px-4 shrink-0 ${primaryButton}`}>
+                  <MessageCircle className="h-4 w-4" aria-hidden /> {t("guestsStep.groupCta")}
+                </a>
+              </div>
+            )}
             {entryInActivities(tripId) && <p className="mt-2 short:mt-1 text-xs font-semibold text-foreground">{t("guestsStep.entryInActivities")}</p>}
             <p className="mt-2 short:mt-1 text-xs text-muted-foreground">{t("guestsStep.papers")}</p>
           </div>
@@ -813,9 +839,9 @@ export function TripBuilder({ tripId, rates, pricing, heroImage, recap = true, a
         return (
           <div className="mt-3 space-y-2">
             <div className="space-y-2" role="radiogroup" aria-label={t("meals.lunch")}>
-              {lunchChoicesFor(pkg).map((c) => (
+              {lunchChoicesFor(pkg, tripId).map((c) => (
                 <Choice key={c} selected={lunch === c} onClick={() => setLunch(c)} title={t(`lunch.${c}.name`)} note={t(`lunch.${c}.note`)}
-                  side={c === "none" ? undefined : t("perGuestPrice", { price: rwf(c === "buffet" ? basicLunch(rates, tripId) : lunchBudget) })} />
+                  side={c === "none" ? undefined : c === "buffet" && basicLunch(rates, tripId) === 0 ? t("summary.included") : t("perGuestPrice", { price: rwf(c === "buffet" ? basicLunch(rates, tripId) : lunchBudget) })} />
               ))}
             </div>
             {/* Standard: the customer sets how much lunch costs per guest. */}
@@ -828,8 +854,15 @@ export function TripBuilder({ tripId, rates, pricing, heroImage, recap = true, a
                 <p className="text-xs text-muted-foreground">{t("lunch.chosen.budgetHint")}</p>
               </div>
             )}
+            {/* Where breakfast comes with the entry (Bigogwe's farm day), it's shown as included, not offered. */}
+            {mealsIncluded(tripId) && (
+              <div className="w-full rounded-xl border border-primary bg-primary/5 px-4 py-3 flex items-center justify-between gap-4">
+                <span className="text-sm font-extrabold text-foreground">{t("meals.breakfastIncluded")}</span>
+                <span className="shrink-0 text-xs font-extrabold text-foreground">{t("summary.included")}</span>
+              </div>
+            )}
             <div className="grid gap-2 sm:grid-cols-2">
-              <Choice role="checkbox" selected={breakfast} onClick={() => setBreakfast(!breakfast)} title={t("meals.breakfast")} note={t("meals.quoted")} />
+              {!mealsIncluded(tripId) && <Choice role="checkbox" selected={breakfast} onClick={() => setBreakfast(!breakfast)} title={t("meals.breakfast")} note={t("meals.quoted")} />}
               <Choice role="checkbox" selected={dinner} onClick={() => setDinner(!dinner)} title={t("meals.dinner")} note={t("meals.quoted")} />
             </div>
           </div>
@@ -839,12 +872,29 @@ export function TripBuilder({ tripId, rates, pricing, heroImage, recap = true, a
           <div className="mt-3 grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_240px]">
           <div className="min-w-0 space-y-2">
             {/* A one-day round trip unless they stay the night: accommodation opens the night activities. */}
-            <div className="space-y-1.5">
+            {!dayOnly(tripId) && <div className="space-y-1.5">
               <p className="text-sm font-extrabold text-foreground">{t("stay.title")}</p>
               <Choice role="checkbox" selected={stay} disabled={camping} onClick={() => setStay(!stay)} title={t("stay.name")}
                 note={camping ? t("stay.camping") : t("stay.note")} side={t("plan.quoted")} />
-            </div>
+            </div>}
             <p className="text-sm text-muted-foreground">{t("activitiesStep.hint")}</p>
+            {/* The team's recommended day, ticked in one go. Each stays its own choice after. */}
+            {quickPick(tripId).length > 0 && (() => {
+              const picks = quickPick(tripId);
+              const all = picks.every((a) => allowedActivities.includes(a));
+              return (
+                <div className="rounded-xl border border-dashed border-primary/60 bg-primary/5 p-3 flex flex-wrap items-center justify-between gap-3">
+                  <span className="min-w-0">
+                    <span className="block text-sm font-extrabold text-foreground">{t("activitiesStep.quickPick")}</span>
+                    <span className="block text-xs text-muted-foreground">{picks.map((a) => t(`activities.${a}.name`)).join(", ")}</span>
+                  </span>
+                  <button type="button" disabled={all} onClick={() => setActivities((list) => [...list, ...picks.filter((a) => !list.includes(a))])}
+                    className={`min-h-10 px-4 shrink-0 disabled:opacity-50 ${primaryButton}`}>
+                    {all ? <><Check className="h-4 w-4" aria-hidden /> {t("activitiesStep.quickPicked")}</> : t("activitiesStep.quickPickButton")}
+                  </button>
+                </div>
+              );
+            })()}
             <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-1 2xl:grid-cols-2">
               {tripActivities(tripId).map((a) => {
                   const block = activityBlock(a, guests);
@@ -856,7 +906,7 @@ export function TripBuilder({ tripId, rates, pricing, heroImage, recap = true, a
                     : t(`activitiesStep.${conflict.kind}`, { name: t(`activities.${conflict.other}.name`) });
                   return (
                     <Choice key={a} role="checkbox" selected={selected} disabled={price === null || conflict !== null} title={a === suggestedActivity(tripId) ? `${t(`activities.${a}.name`)} · ${t("activitiesStep.suggested")}` : t(`activities.${a}.name`)} note={why ?? t(`activities.${a}.note`)}
-                      side={block ? (block.kind === "age" ? t("activitiesStep.ageLimit", { count: block.count }) : t(block.kind === "min" ? "activitiesStep.minGuests" : "activitiesStep.maxGuests", { count: block.count })) : price === 0 ? t("summary.included") : rwf(price ?? 0)}
+                      side={block ? (block.kind === "age" ? t("activitiesStep.ageLimit", { count: block.count }) : t(block.kind === "min" ? "activitiesStep.minGuests" : "activitiesStep.maxGuests", { count: block.count })) : isQuotedActivity(a) ? t("plan.quoted") : price === 0 ? t("summary.included") : rwf(price ?? 0)}
                       sideNote={!price || !foreignGuests ? undefined : approx(price)} strongNote={foreignGuests}
                       onClick={() => setActivities((list) => (list.includes(a) ? list.filter((x) => x !== a) : [...list, a]))} />
                   );

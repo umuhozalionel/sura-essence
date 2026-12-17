@@ -4531,6 +4531,14 @@
         "snacksPerGuest": "Collations et eau (RWF par personne)",
         "suvOnlyHint": "SUV uniquement. Le prix de la voiture de safari couvre les siens.",
         "safariCarUsd": "Voiture de safari (USD, 1 à 8 personnes)"
+      },
+      "groups": {
+        "title": "Taille des groupes",
+        "subtitle": "Pour chaque voyage : le nombre maximum de voyageurs qu’un client peut ajouter, et à partir de combien la page propose d’organiser le groupe avec l’équipe sur WhatsApp.",
+        "maxGuests": "Voyageurs maximum",
+        "maxGuestsHint": "Tout le monde, bébés compris. La plus grande voiture prend 10 personnes : les groupes plus grands passent par l’équipe.",
+        "contactAbove": "Proposer l’équipe au-delà de",
+        "contactAboveHint": "Au-delà de ce nombre, un encadré WhatsApp « Parler à notre équipe » apparaît. 0 le désactive."
       }
     }
   },
@@ -5281,6 +5289,10 @@
         "tripVolcanoes": {
           "title": "Voyage aux volcans et à Musanze",
           "description": "Composez votre journée au parc national des Volcans et à Musanze, des gorilles aux lacs de cratère, et voyez le prix au fil de vos choix."
+        },
+        "tripBigogwe": {
+          "title": "Journée à la ferme de Bigogwe",
+          "description": "Composez votre journée dans une ferme d’élevage à Bigogwe, avec traite des vaches, balade à cheval et cuisine locale, et voyez le prix à mesure que vous choisissez."
         }
       }
     }
@@ -5396,7 +5408,8 @@
       "open": "Réservation ouverte",
       "tour": "Visite de Kigali",
       "all": "Tout",
-      "allTitle": "Tous les voyages"
+      "allTitle": "Tous les voyages",
+      "request": "Demander ce voyage"
     },
     "akagera": {
       "name": "Parc national de l’Akagera",
@@ -5405,7 +5418,129 @@
     },
     "bigogwe": {
       "name": "Bigogwe",
-      "summary": "Collines verdoyantes et culture pastorale dans les hautes terres de l’Ouest."
+      "summary": "Collines verdoyantes et culture pastorale dans les hautes terres de l’Ouest.",
+      "intro": "Une journée complète dans une ferme d’élevage à Bigogwe, dans les collines vertes au-delà de Musanze : traite des vaches, balade à cheval, jeux et cuisine locale. Choisissez une formule, puis composez la journée.",
+      "builder": {
+        "packages": {
+          "basic": {
+            "name": "Basic",
+            "tier": "L’essentiel",
+            "cta": "Choisir Basic",
+            "note": "Une journée complète à la ferme de Bigogwe, l’essentiel compris.",
+            "includes": [
+              "SUV Confort jusqu’à 4 personnes, ou une berline jusqu’à 3, avec chauffeur",
+              "Carburant pour l’aller et le retour",
+              "La journée à la ferme : traite des vaches, balade à cheval, jeux, tir à l’arc et séance photo",
+              "Petit-déjeuner et cuisine locale à la ferme",
+              "Le guide de la ferme",
+              "Collations et eau"
+            ]
+          },
+          "standard": {
+            "name": "Standard",
+            "tier": "La signature",
+            "cta": "Choisir Standard",
+            "note": "Plus de confort et plus de choix pour votre journée, avec un minibus pour les grands groupes.",
+            "includes": [
+              "SUV Premium ou Luxe, ou un minibus jusqu’à 10 personnes, avec chauffeur",
+              "La journée à la ferme avec toutes ses activités",
+              "Petit-déjeuner et cuisine locale à la ferme",
+              "Collations et eau",
+              "Arrêts supplémentaires et dîner sur demande"
+            ]
+          },
+          "premium": {
+            "whatsappText": "Bonjour, j’aimerais parler d’un voyage Premium à Bigogwe.",
+            "includes": [
+              "Votre propre programme du début à la fin",
+              "SUV, minibus ou bus pour les groupes plus grands",
+              "Déjeuner, nuitées et arrêts organisés selon vos goûts",
+              "Une personne dédiée à votre voyage",
+              "Un devis personnel avant de décider"
+            ]
+          },
+          "fromNote": "journée à la ferme comprise, pour {count} visiteurs internationaux"
+        },
+        "groups": {
+          "citizen": {
+            "name": "Citoyen rwandais"
+          },
+          "foreignResident": {
+            "name": "Résident étranger au Rwanda"
+          },
+          "eac": {
+            "name": "Citoyen d’Afrique de l’Est"
+          },
+          "international": {
+            "name": "Visiteur international"
+          }
+        },
+        "guestsStep": {
+          "entry": "Journée à la ferme : {adult} <b>{adultApprox}</b> par adulte. Prix enfants sur demande.",
+          "infants": "Enfants de 5 ans ou moins",
+          "childrenQuoted": "Prix enfants de la journée à la ferme",
+          "papers": "La ferme a deux tarifs : résidents du Rwanda et visiteurs internationaux. Les Est-Africains paient le tarif international, et les résidents étrangers au Rwanda le tarif résident.",
+          "groupTitle": "Un groupe de {count} ? Parlez à notre équipe",
+          "groupNote": "Au-delà de 6 personnes, nous pouvons organiser avec vous les voitures, ou un bus, et la journée à la ferme. Vous pouvez aussi continuer ici : un minibus prend jusqu’à 10 personnes en Standard.",
+          "groupWhatsapp": "Bonjour, nous sommes un groupe de {count} et aimerions organiser une journée à la ferme de Bigogwe."
+        },
+        "dateStep": {
+          "hint": "La prise en charge la plus tardive est à {time}, pour arriver à la ferme à temps pour le petit-déjeuner.",
+          "roundTrip": "C’est un aller-retour d’une journée depuis Kigali jusqu’à la ferme de Bigogwe, au-delà de Musanze. Prise en charge à Kigali uniquement.",
+          "fullDay": "Une journée complète de 13 à 14 heures, dont environ 5 h 30 de route, avec un retour à Kigali au plus tard à 20 h 00. L’étape Récapitulatif indique la durée de votre journée. Tout changement s’organise avec notre équipe sur WhatsApp.",
+          "terrain": "La ferme est ouverte toute l’année. Bigogwe est perché dans les collines : prévoyez une couche chaude pour le matin."
+        },
+        "vehicleStep": {
+          "hint": "Toutes les voitures peuvent faire le trajet.",
+          "totals": "Chaque prix est le voyage complet avec cette voiture, journée à la ferme comprise."
+        },
+        "vehicles": {
+          "comfort": {
+            "priceNote": "Kia Sorento ou similaire, avec chauffeur et carburant pour {km} km : de Kigali à la ferme, aller et retour."
+          },
+          "sedan": {
+            "priceNote": "Toyota Corolla ou similaire, avec chauffeur et carburant pour {km} km : de Kigali à la ferme, aller et retour."
+          },
+          "minibus": {
+            "priceNote": "Un minibus avec chauffeur et carburant pour {km} km : de Kigali à la ferme, aller et retour."
+          }
+        },
+        "included": {
+          "entry": "Journée à la ferme de Bigogwe",
+          "fuel": "Carburant pour l’aller et le retour"
+        },
+        "lunch": {
+          "buffet": {
+            "name": "Cuisine locale à la ferme",
+            "note": "Compris dans la journée : un déjeuner rwandais préparé à la ferme."
+          }
+        },
+        "meals": {
+          "breakfastIncluded": "Petit-déjeuner à la ferme"
+        },
+        "activitiesStep": {
+          "hint": "Choisissez ce qui vous plaît, ou prenez notre choix rapide. Les activités marquées comprises font partie de la journée à la ferme ; l’expérience Inyambo, le barbecue et le quad sont chiffrés par l’équipe. Pour toute autre envie, demandez-le dans vos remarques.",
+          "quickPick": "Choix rapide : notre journée recommandée"
+        },
+        "plan": {
+          "arrival": "Arrivée à la ferme, accueil par le guide de la ferme",
+          "leave": "Départ de la ferme",
+          "arranged": "À organiser avec la ferme"
+        },
+        "whatsapp": {
+          "header": "🐄 *Demande de voyage SURA Iwacu : Bigogwe*"
+        },
+        "reviewStep": {
+          "parkNote": "Le guide de la ferme mène la journée. L’équipe confirme la journée à la ferme, et les éventuels prix enfants, avant la réservation.",
+          "dayLength": "Votre journée : environ {hours} h de la prise en charge au retour à Kigali, dont environ 5 h 30 sur la route."
+        },
+        "summary": {
+          "totalLater": "Ajoutez vos voyageurs pour voir le total, journée à la ferme comprise."
+        },
+        "errors": {
+          "tooMany": "Les voitures Basic prennent jusqu’à 4 personnes. Pour un groupe plus grand, choisissez Standard, où un minibus prend jusqu’à 10 personnes, ou parlez à notre équipe sur WhatsApp."
+        }
+      }
     },
     "nyungwe": {
       "name": "Forêt de Nyungwe",
@@ -5589,7 +5724,12 @@
         "choose": "Choisir une nationalité",
         "add": "Ajouter une autre nationalité",
         "remove": "Retirer cette nationalité",
-        "entryInActivities": "Ici, l’entrée au parc est comprise dans chaque activité : son prix s’affiche à l’étape Activités."
+        "entryInActivities": "Ici, l’entrée au parc est comprise dans chaque activité : son prix s’affiche à l’étape Activités.",
+        "childrenQuoted": "Entrée des enfants",
+        "groupTitle": "Un groupe de {count}",
+        "groupNote": "Parlez à notre équipe sur WhatsApp et nous organiserons votre groupe avec vous.",
+        "groupCta": "Parler à notre équipe",
+        "groupWhatsapp": "Bonjour, nous sommes un groupe de {count} et aimerions organiser un voyage."
       },
       "fields": {
         "date": "Date",
@@ -5665,7 +5805,8 @@
         "lunch": "Déjeuner",
         "breakfast": "Petit-déjeuner",
         "dinner": "Dîner",
-        "quoted": "En option. L’équipe ajoute le prix à votre devis."
+        "quoted": "En option. L’équipe ajoute le prix à votre devis.",
+        "breakfastIncluded": "Petit-déjeuner, compris"
       },
       "activitiesStep": {
         "hint": "Choisissez ce qui vous plaît. Les prix sont pour tout votre groupe et s’ajoutent à votre total. L’équipe confirme les disponibilités et l’organisation des options du soir ou de nuit.",
@@ -5681,7 +5822,10 @@
         "needs": "Choisissez d’abord {name}.",
         "needsStay": "Demande une nuit sur place : ajoutez d’abord un hébergement près du parc, ou le camping.",
         "maxGuests": "Jusqu’à {count} personnes",
-        "ageLimit": "À partir de {count} ans"
+        "ageLimit": "À partir de {count} ans",
+        "quickPick": "Choix rapide",
+        "quickPickButton": "Choisir ceux-ci",
+        "quickPicked": "Choisis"
       },
       "activities": {
         "boatScheduled": {
@@ -5855,6 +5999,42 @@
         "buhanga": {
           "name": "Écoparc de Buhanga",
           "note": "Une marche dans la forêt sacrée près de Musanze, environ 2 heures."
+        },
+        "cowMilking": {
+          "name": "Traite des vaches",
+          "note": "Traire les vaches de la ferme avec les bergers."
+        },
+        "horseRiding": {
+          "name": "Balade à cheval",
+          "note": "Une balade autour de la ferme avec le guide de la ferme."
+        },
+        "traditionalGames": {
+          "name": "Jeux traditionnels",
+          "note": "Des jeux rwandais avec l’équipe de la ferme."
+        },
+        "archery": {
+          "name": "Tir à l’arc",
+          "note": "S’essayer à l’arc avec le guide de la ferme."
+        },
+        "scenicViews": {
+          "name": "Points de vue",
+          "note": "Une marche jusqu’aux vues sur les collines de Bigogwe."
+        },
+        "photoShoot": {
+          "name": "Séance photo",
+          "note": "Des photos de la journée de votre groupe à la ferme."
+        },
+        "inyambo": {
+          "name": "Expérience Inyambo",
+          "note": "Rencontrer les vaches Inyambo aux longues cornes avec les bergers. Prix donné par l’équipe."
+        },
+        "quadBikes": {
+          "name": "Quad",
+          "note": "Une balade en quad autour de la ferme. Prix donné par l’équipe."
+        },
+        "bbq": {
+          "name": "Barbecue",
+          "note": "Un barbecue à la ferme, en guise de déjeuner. Prix donné par l’équipe."
         }
       },
       "plan": {
@@ -5873,7 +6053,9 @@
         "quoted": "prix donné par l’équipe",
         "arranged": "À organiser avec le parc",
         "forestTime": "Temps libre sur les sentiers de la forêt",
-        "briefing": "Briefing avec les guides du parc"
+        "briefing": "Briefing avec les guides du parc",
+        "farmBreakfast": "Petit-déjeuner à la ferme",
+        "farmTime": "Temps libre à la ferme"
       },
       "summary": {
         "title": "Votre voyage",

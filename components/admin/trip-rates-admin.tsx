@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import type { TripRates } from "@/lib/trips";
+import { BOOKABLE_TRIPS, MAX_TRIP_GUESTS, type TripGroupLimit, type TripId, type TripRates } from "@/lib/trips";
 import { PageHeader, Panel } from "./page-header";
 import {
   Field, FormError, LoadErrorRow, SaveButton, SessionEnded, apiError, cmsApi, jsonInit, useApiErrors, useSessionEnded,
@@ -17,6 +17,7 @@ type NumberKey = "usdToRwf" | "eurToRwf" | "safariCarUsd" | "lunchBuffet" | "lun
 /** Admin → Trips: Update prices brings in today's rate, and saving moves every USD estimate and fee on /iwacu/trips. */
 export function TripRatesAdmin() {
   const t = useTranslations("Admin.trips");
+  const tTrips = useTranslations("Trips");
   const tc = useTranslations("Admin.cms");
   const format = useFormatter();
   const formId = useId();
@@ -83,6 +84,21 @@ export function TripRatesAdmin() {
       </Field>
     );
 
+  /** One trip's group size, as a whole number; empty while typing. */
+  const groupNumber = (id: TripId, key: keyof TripGroupLimit, label: string, hint: string) =>
+    draft && (
+      <Field label={label} required error={errors[`groups.${id}.${key}`]} hint={hint}>
+        <Input
+          type="number"
+          min={key === "maxGuests" ? 1 : 0}
+          max={MAX_TRIP_GUESTS}
+          step={1}
+          value={Number.isNaN(draft.groups[id][key]) ? "" : draft.groups[id][key]}
+          onChange={(e) => setDraft({ ...draft, groups: { ...draft.groups, [id]: { ...draft.groups[id], [key]: e.target.valueAsNumber } } })}
+        />
+      </Field>
+    );
+
   return (
     <div className="space-y-6">
       <PageHeader title={t("title")} description={t("subtitle")} />
@@ -130,6 +146,18 @@ export function TripRatesAdmin() {
               <Field label={t("fees.latestPickup")} required error={errors.latestPickup} hint={t("fees.latestPickupHint")}>
                 <Input value={draft.latestPickup} maxLength={5} onChange={(e) => setDraft({ ...draft, latestPickup: e.target.value })} />
               </Field>
+            </div>
+          </Panel>
+
+          <Panel title={t("groups.title")} description={t("groups.subtitle")}>
+            <div className="space-y-4">
+              {BOOKABLE_TRIPS.map((id) => (
+                <div key={id} className="grid gap-4 sm:grid-cols-[minmax(0,12rem)_1fr_1fr] sm:items-start">
+                  <p className="pt-2 text-sm font-semibold text-foreground">{tTrips(`${id}.name`)}</p>
+                  {groupNumber(id, "maxGuests", t("groups.maxGuests"), t("groups.maxGuestsHint"))}
+                  {groupNumber(id, "contactAbove", t("groups.contactAbove"), t("groups.contactAboveHint"))}
+                </div>
+              ))}
             </div>
           </Panel>
 

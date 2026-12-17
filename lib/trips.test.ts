@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_PRICING, quote, trips } from "./pricing";
 import {
   DEFAULT_TRIP_RATES, TRIP_LEAD_HOURS, activeActivities, fromPrice, activityBlock, activityRwf, carPrice, pickupTimes, vehiclesFor, dayPlan, earliestTripDate, noGuests, quoteTrip, readTripSelection,
-  lunchBudgets, startsInTime, staysOvernight, tripGroups, tripKm, usdInRwf,
+  isQuotedActivity, lunchBudgets, offersGroupContact, quickPick, startsInTime, tripMaxGuests, staysOvernight, tripGroups, tripKm, usdInRwf,
   type TripActivity, type TripGuests, type TripSelection,
 } from "./trips";
 
@@ -575,5 +575,113 @@ describe("from prices", () => {
     const v = fromPrice("volcanoes", "basic", rates);
     // The sedan, Basic's cheapest car, with Buhanga, the cheapest activity.
     expect(v.total).toBe(quoteTrip(selection({ tripId: "volcanoes", vehicle: "sedan", guests: twoInternational, activities: ["buhanga"] }), rates).total);
+  });
+});
+
+describe("Bigogwe", () => {
+  const bg = (patch: Partial<TripSelection> = {}) =>
+    selection({ tripId: "bigogwe", pkg: "basic", vehicle: "sedan", pickupTime: "06:00", lunch: "buffet", guide: false, ...patch });
+  const base = { tripId: "bigogwe", pkg: "basic", vehicle: "sedan", pickupTime: "06:00", lunch: "buffet" };
+
+  it("offers every car class but the safari car, by package", () => {
+    expect(vehiclesFor("basic", "bigogwe")).toEqual(["comfort", "sedan"]);
+    expect(vehiclesFor("standard", "bigogwe")).toEqual(["premium", "luxury", "minibus"]);
+  });
+
+  it("prices the car once over Kigali to the farm and back, 270 km, with the 50,000 outside-Kigali fee once", () => {
+    expect(tripKm(rates, "bigogwe")).toBe(270);
+    const { breakdown } = quote({ kind: "long", zone: "outside", distanceKm: 270, days: 1, oneWay: false, withDriver: true }, "sedan", DEFAULT_PRICING);
+    expect(breakdown.serviceFee).toBe(DEFAULT_PRICING.serviceFeePerDay.outside);
+    const step = Math.max(1, DEFAULT_PRICING.roundTotalTo);
+    const expected = Math.ceil((breakdown.carBase + breakdown.serviceFee + breakdown.fuelCost + breakdown.profit) / step - 1e-9) * step;
+    expect(carPrice("sedan", rates, DEFAULT_PRICING, "bigogwe")).toBe(expected);
+  });
+
+  it("charges the farm day by group, with breakfast, lunch, guide and activities included", () => {
+    const g = guests({ citizen: { adults: 1, children: 0 }, foreignResident: { adults: 1, children: 0 }, eac: { adults: 1, children: 0 }, international: { adults: 1, children: 0 } });
+    const q = quoteTrip(bg({ guests: g, vehicle: "comfort", activities: ["cowMilking", "horseRiding", "archery"] }), rates);
+    // Farm only, Lionel's prices: 40,000 RWF for Rwandan residents, $40 for everyone else.
+    expect(q.entry).toBe(40_000 + 40_000 + 2 * usd(40));
+    expect(q.lunch).toBe(0);
+    expect(q.guide).toBe(0);
+    expect(q.vehicleFee).toBe(0);
+    expect(q.activities).toBe(0);
+    expect(q.snacks).toBe(4 * rates.snacksPerGuest);
+    expect(q.total).toBe(q.car + q.entry + q.snacks);
+    expect(q.hasQuotedItems).toBe(false);
+  });
+
+  it("leaves children's farm price to the team, so the total is a starting price", () => {
+    const family = guests({ international: { adults: 2, children: 1 } });
+    const q = quoteTrip(bg({ guests: family }), rates);
+    expect(q.entry).toBe(2 * usd(40));
+    expect(q.hasQuotedItems).toBe(true);
+    expect(quoteTrip(bg({ guests: guests({ international: { adults: 2, children: 0 }, infants: 1 }) }), rates).hasQuotedItems).toBe(true);
+  });
+
+  it("checks a Bigogwe request: Kigali pickups 05:00 to 06:00, meals in the farm day, no night's stay", () => {
+    expect(pickupTimes(rates, "bigogwe")).toEqual(["05:00", "05:30", "06:00"]);
+    expect(read(base)).toMatchObject({ tripId: "bigogwe", vehicle: "sedan", guide: false, lunch: "buffet", stay: false });
+    expect(read({ ...base, pickupTime: "06:30" })).toBeNull();
+    expect(read({ ...base, vehicle: "safari" })).toBeNull();
+    // Standard also has the farm's lunch, never a budget.
+    expect(read({ ...base, pkg: "standard", vehicle: "minibus" })?.lunch).toBe("buffet");
+    expect(read({ ...base, pkg: "standard", vehicle: "minibus", lunch: "chosen", lunchBudget: 20_000 })).toBeNull();
+    expect(read({ ...base, stay: true, breakfast: true })).toMatchObject({ stay: false, breakfast: false });
+    expect(read({ ...base, activities: ["gorillas", "horseRiding"] })?.activities).toEqual(["horseRiding"]);
+  });
+
+  it("prices the Inyambo experience, BBQ and quad bikes by hand, so the total is a starting price", () => {
+    const picks = quickPick("bigogwe");
+    expect(picks).toEqual(["horseRiding", "cowMilking", "inyambo", "traditionalGames", "archery", "bbq", "quadBikes"]);
+    expect(picks.filter(isQuotedActivity)).toEqual(["inyambo", "bbq", "quadBikes"]);
+    const q = quoteTrip(bg({ activities: [...picks] }), rates);
+    expect(q.activities).toBe(0);
+    expect(q.total).toBe(q.car + q.entry + q.snacks);
+    expect(q.hasQuotedItems).toBe(true);
+    expect(quoteTrip(bg({ activities: ["horseRiding", "cowMilking"] }), rates).hasQuotedItems).toBe(false);
+    expect(quickPick("akagera")).toEqual([]);
+  });
+
+  it("fits the whole quick pick into the day, with the BBQ as lunch", () => {
+    const p = dayPlan(bg({ activities: [...quickPick("bigogwe")] }));
+    expect(p.every((s) => s.time !== "")).toBe(true);
+    expect(at(p, "bbq")).toMatchObject({ time: "13:00", until: "14:00" });
+    expect(at(p, "lunch")).toBeUndefined();
+    expect(at(p, "kigali")?.time).toBe("19:15");
+  });
+
+  it("plans the day: breakfast on arrival, activities around lunch, back in Kigali before 20:00", () => {
+    const p = dayPlan(bg({ activities: ["cowMilking", "horseRiding", "traditionalGames", "archery", "scenicViews", "photoShoot"] }));
+    expect(p[0]).toEqual({ time: "06:00", id: "pickup" });
+    expect(at(p, "arrival")?.time).toBe("08:45");
+    expect(at(p, "farmBreakfast")?.time).toBe("08:45");
+    expect(at(p, "cowMilking")).toMatchObject({ time: "09:15", until: "10:00" });
+    expect(at(p, "lunch")?.time).toBe("13:00");
+    expect(at(p, "leave")?.time).toBe("16:30");
+    expect(at(p, "kigali")?.time).toBe("19:15");
+    expect(p.every((s) => s.time !== "")).toBe(true);
+    // From the earliest pickup, an hour sooner.
+    expect(at(dayPlan(bg({ pickupTime: "05:00" })), "kigali")?.time).toBe("18:15");
+  });
+
+  it("counts groups of up to 30, and offers the team on WhatsApp above 6", () => {
+    expect(tripMaxGuests(rates, "bigogwe")).toBe(30);
+    expect(tripMaxGuests(rates, "akagera")).toBe(20);
+    expect(offersGroupContact(6, rates, "bigogwe")).toBe(false);
+    expect(offersGroupContact(7, rates, "bigogwe")).toBe(true);
+    // Off until an admin sets it, and set from Admin → Trips.
+    expect(offersGroupContact(30, rates, "akagera")).toBe(false);
+    const set = { ...rates, groups: { ...rates.groups, akagera: { maxGuests: 12, contactAbove: 4 } } };
+    expect(offersGroupContact(5, set, "akagera")).toBe(true);
+    expect(tripMaxGuests(set, "akagera")).toBe(12);
+    // Rates saved before groups existed fall back to the defaults.
+    const old = { ...rates, groups: undefined } as unknown as typeof rates;
+    expect(tripMaxGuests(old, "bigogwe")).toBe(30);
+  });
+
+  it("has a from price: the sedan, the farm day for two international visitors and snacks", () => {
+    const from = fromPrice("bigogwe", "basic", rates);
+    expect(from.total).toBe(carPrice("sedan", rates, DEFAULT_PRICING, "bigogwe") + 2 * usd(40) + 2 * rates.snacksPerGuest);
   });
 });

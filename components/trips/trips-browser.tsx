@@ -19,7 +19,10 @@ const KINDS: Record<TripStatus, { tag: string; icon: LucideIcon; cta: string }> 
 
 function PlaceCard({ place }: { place: PublicTrip }) {
   const t = useTranslations("Trips");
-  const { tag, icon: Icon, cta } = KINDS[place.status];
+  const kind = KINDS[place.status];
+  const { tag, icon: Icon } = kind;
+  // An open place without a booking page of its own goes to the custom trip request.
+  const cta = place.status === "live" && place.href?.startsWith("/iwacu/reserve") ? "request" : kind.cta;
   const body = (
     <>
       <div className="relative aspect-[16/10] overflow-hidden bg-muted/70">

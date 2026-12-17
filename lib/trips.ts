@@ -19,6 +19,8 @@
  *   + activities            from the park's price list, USD at the current rate or RWF
  * Breakfast, dinner, extra stops and a night away have no price here: the team quotes
  * them after the request. All amounts are RWF; USD is only an estimate.
+ * Bigogwe is a farm day, not a park: its "park entry" is the partner farm's day price per guest,
+ * which includes breakfast, local food, the farm's guide and its activities.
  */
 import { DEFAULT_PRICING, getDestination, getVehicle, quote, type PricingConfig, type VehicleId } from "./pricing";
 
@@ -47,7 +49,12 @@ export type TripRates = {
   inParkKm: number;
   /** "HH:MM". The latest pickup in Kigali that still reaches the park in good time. */
   latestPickup: string;
+  /** Each trip's group size: the most guests the builder counts, and above how many it offers the team on WhatsApp. */
+  groups: Record<TripId, TripGroupLimit>;
 };
+
+/** `maxGuests`: everyone together, babies included. `contactAbove`: 0 turns the offer off. */
+export type TripGroupLimit = { maxGuests: number; contactAbove: number };
 
 export const DEFAULT_TRIP_RATES: TripRates = {
   usdToRwf: 1500,
@@ -61,6 +68,13 @@ export const DEFAULT_TRIP_RATES: TripRates = {
   snacksPerGuest: 10_000,
   inParkKm: 100,
   latestPickup: "05:00",
+  // Bigogwe: up to 30, the team offered from 7 (Lionel, 17 Dec 2026). The others keep their 20, with no offer until an admin sets one.
+  groups: {
+    akagera: { maxGuests: 20, contactAbove: 0 },
+    nyungwe: { maxGuests: 20, contactAbove: 0 },
+    volcanoes: { maxGuests: 20, contactAbove: 0 },
+    bigogwe: { maxGuests: 30, contactAbove: 6 },
+  },
 };
 
 /* ─── what can be chosen ─────────────────────────────────────────────── */
@@ -111,7 +125,7 @@ export const TRIP_CATEGORIES = [
   {
     id: "mountains",
     places: [
-      { id: "bigogwe", status: "maintenance", image: "/activities/bigogwe/cover.jpg", href: null },
+      { id: "bigogwe", status: "live", image: "/activities/bigogwe/cover.jpg", href: "/iwacu/trips/bigogwe" },
       { id: "bisoke", status: "soon", image: "/backgrounds/bisoke.jpg", href: null },
       { id: "karisimbi", status: "soon", image: null, href: null },
       { id: "musanzeCaves", status: "soon", image: null, href: null },
@@ -132,7 +146,7 @@ export type TripCategoryId = (typeof TRIP_CATEGORIES)[number]["id"];
 /* ─── which trips can be built ───────────────────────────────────────── */
 
 /** Trips with a builder and booking steps. Each has its rules in TRIP_RULES below. Words: Trips.<id>. */
-export const BOOKABLE_TRIPS = ["akagera", "nyungwe", "volcanoes"] as const;
+export const BOOKABLE_TRIPS = ["akagera", "nyungwe", "volcanoes", "bigogwe"] as const;
 export type TripId = (typeof BOOKABLE_TRIPS)[number];
 export const isBookableTrip = (v: unknown): v is TripId => BOOKABLE_TRIPS.includes(v as TripId);
 
@@ -168,8 +182,8 @@ export const vehiclesFor = (pkg: TripPackage, tripId: TripId = "akagera") =>
  */
 export const LUNCH_CHOICES = ["buffet", "chosen", "none"] as const;
 export type LunchChoice = (typeof LUNCH_CHOICES)[number];
-export const lunchChoicesFor = (pkg: TripPackage): readonly LunchChoice[] =>
-  pkg === "basic" ? ["buffet"] : ["chosen", "none"];
+export const lunchChoicesFor = (pkg: TripPackage, tripId: TripId = "akagera"): readonly LunchChoice[] =>
+  TRIP_RULES[tripId].mealsIncluded || pkg === "basic" ? ["buffet"] : ["chosen", "none"];
 
 /** Akagera Standard's lowest lunch budget, RWF per guest. */
 export const STANDARD_LUNCH_FROM = 20_000;
@@ -197,7 +211,8 @@ export function lunchBudgets(rates: TripRates, tripId: TripId = "akagera"): numb
 export const GUEST_GROUPS = ["citizen", "eac", "panAfricanResident", "foreignResident", "panAfrican", "international", "eacResident"] as const;
 export type GuestGroup = (typeof GUEST_GROUPS)[number];
 
-/** One day's park entry per guest. Ages: child 6 to 12; 13 and over pay as adults; 5 and under are free. */
+/** One day's park entry per guest. Ages: child 6 to 12; 13 and over pay as adults; 5 and under are free
+ * (except where the trip's children are quoted: childrenQuoted in TRIP_RULES). */
 type EntryFee = { adult: number; child: number; currency: "RWF" | "USD" };
 
 export type GuestCount = { adults: number; children: number };
@@ -214,7 +229,8 @@ export const noGuests = (): TripGuests => ({
   infants: 0,
 });
 
-export const MAX_TRIP_GUESTS = 20;
+/** The most guests one count can hold, whatever the trip: a sanity limit. Each trip's own is groupLimit(). */
+export const MAX_TRIP_GUESTS = 100;
 
 export const payingGuests = (g: TripGuests) => GUEST_GROUPS.reduce((n, id) => n + g[id].adults + g[id].children, 0);
 /** Everyone in the car, children aged 5 and under included. */
@@ -240,7 +256,9 @@ type ActivityFee =
       per: "tier"; rwf: number; resident: number; international: number;
       childRwf?: number; childUsd?: number; min?: number; max?: number; payFor?: number; groupOf8?: number; minAge?: number;
     }
-  | { per: "byGroup"; fees: Partial<Record<GuestGroup, readonly [number, "RWF" | "USD"]>>; minAge?: number };
+  | { per: "byGroup"; fees: Partial<Record<GuestGroup, readonly [number, "RWF" | "USD"]>>; minAge?: number }
+  /** No price yet: the team quotes it after the request, so the total becomes a starting price. */
+  | { per: "quoted" };
 
 /**
  * Akagera, from "Pricing for Akagera National Park", USD. The sheet's fines and breakdown
@@ -319,7 +337,25 @@ const VOLCANOES_ACTIVITIES = {
   buhanga: { per: "byGroup", fees: v(40, 30, 4_000, 25, 35) },
 } as const satisfies Record<string, ActivityFee>;
 
-export type TripActivity = keyof typeof AKAGERA_ACTIVITIES | keyof typeof NYUNGWE_ACTIVITIES | keyof typeof VOLCANOES_ACTIVITIES;
+/**
+ * Bigogwe, at the partner farm. What the farm lists with its day (its own list, read 17 Dec 2026) comes
+ * with the farm day, so it costs nothing extra. Lionel's own picks that the farm doesn't list
+ * (17 Dec 2026), the Inyambo cattle, the BBQ and quad bikes, have no price yet: the team quotes
+ * them. Listed in the order the day takes them.
+ */
+const BIGOGWE_ACTIVITIES = {
+  cowMilking: { per: "flat", price: 0 },
+  inyambo: { per: "quoted" },
+  horseRiding: { per: "flat", price: 0 },
+  traditionalGames: { per: "flat", price: 0 },
+  archery: { per: "flat", price: 0 },
+  quadBikes: { per: "quoted" },
+  bbq: { per: "quoted" },
+  scenicViews: { per: "flat", price: 0 },
+  photoShoot: { per: "flat", price: 0 },
+} as const satisfies Record<string, ActivityFee>;
+
+export type TripActivity = keyof typeof AKAGERA_ACTIVITIES | keyof typeof NYUNGWE_ACTIVITIES | keyof typeof VOLCANOES_ACTIVITIES | keyof typeof BIGOGWE_ACTIVITIES;
 
 /* ─── each trip's rules ──────────────────────────────────────────────── */
 
@@ -339,6 +375,8 @@ type TripRules = {
   activities: Record<string, ActivityFee>;
   /** Shown with a "Suggested" tag: it fits a one-day visit. */
   suggested: TripActivity | null;
+  /** The team's recommended day, ticked all at once with the quick pick (Bigogwe). */
+  quickPick?: readonly TripActivity[];
   /** One or the other: choosing one closes the rest of its group. */
   chooseOne: readonly (readonly TripActivity[])[];
   /** Only with another activity, like a hired tent with camping. */
@@ -357,6 +395,12 @@ type TripRules = {
   /** Half-hour pickups from `earliest` to `latest`, "HH:MM". */
   pickup: { earliest: string; latest: (rates: TripRates) => string };
   dayPlan: (sel: DayPlanInput) => DayPlanStop[];
+  /** Breakfast and lunch come with the entry (Bigogwe's farm day): one lunch on every package, at basic's price, and no breakfast to ask for. */
+  mealsIncluded?: boolean;
+  /** Children's entry has no price yet: it counts as 0 and the team quotes it (Bigogwe, children 12 and under). */
+  childrenQuoted?: boolean;
+  /** A day trip only: no night's stay to add. */
+  dayOnly?: boolean;
 };
 
 /**
@@ -472,11 +516,53 @@ const VOLCANOES: TripRules = {
   dayPlan: (sel) => volcanoesDayPlan(sel),
 };
 
-const TRIP_RULES: Record<TripId, TripRules> = { akagera: AKAGERA, nyungwe: NYUNGWE, volcanoes: VOLCANOES };
+/**
+ * Bigogwe: a day at the partner cattle farm, a one-day round trip from Kigali through
+ * Musanze (Lionel, 17 Dec 2026). Every car class can go; pickups in Kigali only, 05:00 to 06:00,
+ * back by 20:00. The farm's day price is the "entry", for the farm only (our car is the
+ * transport): 40,000 RWF for Rwandan residents and $40 for international guests (Lionel,
+ * 17 Dec 2026); East Africans pay the international price, as on the farm's own list. With
+ * the farm's list it includes breakfast, local food, the farm's own guide and its activities.
+ * Children's prices aren't set, so the team quotes them. No park entry for the car. Day trip only.
+ */
+const BIGOGWE: TripRules = {
+  // Kigali to Musanze (95 km each way), then about 40 km on to the farm and 40 back: 270 km in all.
+  destination: "musanze",
+  parkKm: () => 80,
+  vehicles: { comfort: "basic", sedan: "basic", premium: "standard", luxury: "standard", minibus: "standard" },
+  // The farm's three prices: Rwandan resident (citizens and foreign residents), East African, international.
+  groups: ["citizen", "foreignResident", "eac", "international"],
+  requireActivity: false,
+  entry: {
+    citizen: { adult: 40_000, child: 0, currency: "RWF" },
+    foreignResident: { adult: 40_000, child: 0, currency: "RWF" },
+    eac: { adult: 40, child: 0, currency: "USD" },
+    international: { adult: 40, child: 0, currency: "USD" },
+  },
+  activities: BIGOGWE_ACTIVITIES,
+  suggested: null,
+  quickPick: ["horseRiding", "cowMilking", "inyambo", "traditionalGames", "archery", "bbq", "quadBikes"],
+  chooseOne: [],
+  needs: {},
+  needsStay: [],
+  overnight: [],
+  wholeDay: null,
+  guideFor: () => false,
+  carEntryUsd: () => 0,
+  // Local food at the farm, part of the farm day.
+  lunch: { basic: () => 0, from: STANDARD_LUNCH_FROM, to: (rates) => rates.lunchChosen },
+  pickup: { earliest: "05:00", latest: () => "06:00" },
+  dayPlan: (sel) => bigogweDayPlan(sel),
+  mealsIncluded: true,
+  childrenQuoted: true,
+  dayOnly: true,
+};
+
+const TRIP_RULES: Record<TripId, TripRules> = { akagera: AKAGERA, nyungwe: NYUNGWE, volcanoes: VOLCANOES, bigogwe: BIGOGWE };
 
 /** The trip an activity belongs to: activity ids are unique across trips. */
 const tripOfActivity = (a: TripActivity): TripId =>
-  a in AKAGERA_ACTIVITIES ? "akagera" : a in NYUNGWE_ACTIVITIES ? "nyungwe" : "volcanoes";
+  a in AKAGERA_ACTIVITIES ? "akagera" : a in NYUNGWE_ACTIVITIES ? "nyungwe" : a in BIGOGWE_ACTIVITIES ? "bigogwe" : "volcanoes";
 const rulesOf = (a: TripActivity) => TRIP_RULES[tripOfActivity(a)];
 const feeOf = (a: TripActivity): ActivityFee => rulesOf(a).activities[a];
 
@@ -499,6 +585,29 @@ export const tripActivities = (tripId: TripId = "akagera") => Object.keys(TRIP_R
 export const suggestedActivity = (tripId: TripId = "akagera") => TRIP_RULES[tripId].suggested;
 /** Whether this car needs the park guide, which the trip charges once. */
 export const needsParkGuide = (vehicle: TripVehicle, tripId: TripId = "akagera") => TRIP_RULES[tripId].guideFor(vehicle);
+/** The team's recommended day, for the quick pick. Empty: the trip has none. */
+export const quickPick = (tripId: TripId = "akagera"): readonly TripActivity[] => TRIP_RULES[tripId].quickPick ?? [];
+/** An activity with no price yet, which the team quotes. */
+export const isQuotedActivity = (a: TripActivity) => feeOf(a).per === "quoted";
+/** Breakfast and lunch come with the trip's entry (Bigogwe's farm day). */
+export const mealsIncluded = (tripId: TripId = "akagera") => TRIP_RULES[tripId].mealsIncluded === true;
+/** A trip's group size from Admin → Trips, or the default when the saved rates don't have it. */
+export const groupLimit = (rates: TripRates, tripId: TripId = "akagera"): TripGroupLimit =>
+  rates.groups?.[tripId] ?? DEFAULT_TRIP_RATES.groups[tripId];
+/** The most guests the builder counts for this trip, everyone together. */
+export const tripMaxGuests = (rates: TripRates, tripId: TripId = "akagera") => groupLimit(rates, tripId).maxGuests;
+/** Whether a group this size is offered the team on WhatsApp to plan it with them. */
+export const offersGroupContact = (guests: number, rates: TripRates, tripId: TripId = "akagera") => {
+  const { contactAbove } = groupLimit(rates, tripId);
+  return contactAbove > 0 && guests > contactAbove;
+};
+/** A day trip only: no night's stay to add. */
+export const dayOnly = (tripId: TripId = "akagera") => TRIP_RULES[tripId].dayOnly === true;
+/** Children's entry is quoted by the team, so it isn't in the total. */
+export const childrenQuoted = (tripId: TripId = "akagera") => TRIP_RULES[tripId].childrenQuoted === true;
+/** Whether this group has children whose entry the team quotes (any child 12 or under, babies included). */
+export const hasQuotedChildren = (guests: TripGuests, tripId: TripId = "akagera") =>
+  childrenQuoted(tripId) && (guests.infants > 0 || TRIP_RULES[tripId].groups.some((id) => guests[id].children > 0));
 /** Whether the park charges the car its own entry. */
 export const chargesCarEntry = (tripId: TripId = "akagera") => TRIP_RULES[tripId].carEntryUsd(DEFAULT_TRIP_RATES) > 0;
 
@@ -633,6 +742,7 @@ export function entryFee(group: GuestGroup, age: "adult" | "child", rates: TripR
 /** One guest's entry fee in dollars, or null when the park sets it in RWF. */
 export function entryFeeUsd(group: GuestGroup, age: "adult" | "child", tripId: TripId = "akagera"): number | null {
   const fee = TRIP_RULES[tripId].entry[group];
+  if (age === "child" && childrenQuoted(tripId)) return null;
   return fee?.currency === "USD" ? fee[age] : null;
 }
 
@@ -719,6 +829,8 @@ export function activityRwf(a: TripActivity, guests: TripGuests, rates: TripRate
       }
       return rwf + usdInRwf(usd, rates, cfg);
     }
+    case "quoted":
+      return 0;
   }
 }
 
@@ -802,7 +914,7 @@ export function quoteTrip(sel: Pick<TripSelection, "tripId" | "pkg" | "vehicle" 
     car, entry, lunch, guide, vehicleFee, snacks, activities, activityFees,
     fits: totalGuests(sel.guests) <= vehicleSeats(sel.vehicle),
     overnight,
-    hasQuotedItems: overnight || sel.breakfast || sel.dinner || (sel.pkg !== "basic" && sel.lunch === "none") || sel.extraStops.trim() !== "",
+    hasQuotedItems: overnight || sel.breakfast || sel.dinner || (sel.pkg !== "basic" && sel.lunch === "none") || sel.extraStops.trim() !== "" || hasQuotedChildren(sel.guests, sel.tripId) || sel.activities.some(isQuotedActivity),
   };
 }
 
@@ -819,7 +931,7 @@ export function fromPrice(tripId: TripId, pkg: TripPackage, rates: TripRates, cf
   const guests = { ...noGuests(), international: { adults: FROM_PRICE_GUESTS, children: 0 } };
   const base = {
     tripId, pkg, guests, breakfast: false, dinner: false, extraStops: "", stay: false,
-    lunch: lunchChoicesFor(pkg)[0], lunchBudget: pkg === "basic" ? 0 : lunchBudgets(rates, tripId)[0],
+    lunch: lunchChoicesFor(pkg, tripId)[0], lunchBudget: lunchChoicesFor(pkg, tripId)[0] === "chosen" ? lunchBudgets(rates, tripId)[0] : 0,
   } as const;
   const cars = vehiclesFor(pkg, tripId).filter((v) => vehicleSeats(v) >= FROM_PRICE_GUESTS);
   const day = rules.requireActivity
@@ -1144,6 +1256,77 @@ function volcanoesDayPlan(sel: DayPlanInput): DayPlanStop[] {
   return [...stops, ...untimed];
 }
 
+/** Bigogwe: how long each farm activity takes, minutes. A guide: the farm sets the day. */
+const BIGOGWE_LENGTHS: Partial<Record<keyof typeof BIGOGWE_ACTIVITIES, number>> = {
+  cowMilking: 45,
+  inyambo: 60,
+  horseRiding: 60,
+  traditionalGames: 60,
+  archery: 45,
+  quadBikes: 60,
+  scenicViews: 60,
+  photoShoot: 30,
+};
+
+/**
+ * Bigogwe: about 2 hours 45 minutes each way through Musanze, breakfast on arrival, the farm's
+ * activities either side of lunch, any free stretch left as time on the farm, and home. From the
+ * latest pickup (06:00) the group is back in Kigali at about 19:15, before the 20:00 limit.
+ */
+function bigogweDayPlan(sel: DayPlanInput): DayPlanStop[] {
+  const start = startOf(sel);
+  const arrival = start + 165;
+  const farmStart = arrival + 30;
+  const lunchAt = start + 420;
+  const farmEnd = start + 630;
+  const chosen = sel.activities;
+  const timed: { at: number; stop: DayPlanStop }[] = [];
+  const add = (at: number, id: string, activity = false, until?: number) =>
+    timed.push({ at, stop: { time: clock(at), id, ...(activity && { activity }), ...(until !== undefined && { until: clock(until) }) } });
+  const untimed: DayPlanStop[] = [];
+
+  add(start, "pickup");
+  add(arrival, "arrival");
+  // Breakfast and local food come with the farm day.
+  add(arrival, "farmBreakfast");
+  const busy: [number, number][] = [[lunchAt, lunchAt + 60]];
+  // A BBQ is the lunch.
+  if (chosen.includes("bbq")) add(lunchAt, "bbq", true, lunchAt + 60);
+  else add(lunchAt, "lunch");
+  const isFree = (at: number, length: number) => busy.every(([a, b]) => at + length <= a || at >= b);
+
+  for (const a of tripActivities("bigogwe")) {
+    const length = BIGOGWE_LENGTHS[a as keyof typeof BIGOGWE_LENGTHS];
+    if (!chosen.includes(a) || !length) continue;
+    let at: number | undefined;
+    for (let t = farmStart; t + length <= farmEnd; t += QUARTER) {
+      if (isFree(t, length)) {
+        at = t;
+        break;
+      }
+    }
+    if (at === undefined) {
+      untimed.push({ time: "", id: a, activity: true });
+      continue;
+    }
+    busy.push([at, at + length]);
+    add(at, a, true, at + length);
+  }
+
+  // What's left of the farm day: time on the farm with its guide.
+  let cursor = farmStart;
+  for (const [a, b] of [...busy].sort((x, y) => x[0] - y[0])) {
+    if (a - cursor >= 30) add(cursor, "farmTime");
+    cursor = Math.max(cursor, b);
+  }
+  if (farmEnd - cursor >= 30) add(cursor, "farmTime");
+
+  add(farmEnd, "leave");
+  add(farmEnd + 165, "kigali");
+  if (sel.dinner) add(farmEnd + 195, "dinner");
+  return [...timed.sort((a, b) => a.at - b.at).map((t) => t.stop), ...untimed];
+}
+
 /* ─── checking what the browser sent ─────────────────────────────────── */
 
 const isIn = <T extends string>(list: readonly T[], v: unknown): v is T => list.includes(v as T);
@@ -1173,7 +1356,7 @@ export function readTripSelection(raw: unknown, rates: TripRates, now: Date = ne
   const tripId = r.tripId;
   const rules = TRIP_RULES[tripId];
   if (rules.vehicles[r.vehicle] !== r.pkg) return null;
-  if (!isIn(lunchChoicesFor(r.pkg), r.lunch)) return null;
+  if (!isIn(lunchChoicesFor(r.pkg, tripId), r.lunch)) return null;
   const lunchBudget = r.lunch === "chosen" ? r.lunchBudget : 0;
   if (r.lunch === "chosen" && !lunchBudgets(rates, tripId).includes(lunchBudget as number)) return null;
 
@@ -1184,7 +1367,7 @@ export function readTripSelection(raw: unknown, rates: TripRates, now: Date = ne
     guests[id] = { adults: count(c.adults), children: count(c.children) };
   }
   guests.infants = count(g.infants);
-  if (payingGuests(guests) < 1 || totalGuests(guests) > vehicleSeats(r.vehicle)) return null;
+  if (payingGuests(guests) < 1 || totalGuests(guests) > vehicleSeats(r.vehicle) || totalGuests(guests) > tripMaxGuests(rates, tripId)) return null;
 
   const pickupTime = text(r.pickupTime, 5);
   if (!pickupTimes(rates, tripId).includes(pickupTime)) return null;
@@ -1192,7 +1375,8 @@ export function readTripSelection(raw: unknown, rates: TripRates, now: Date = ne
   if (!startsInTime(date, pickupTime, now)) return null;
   const pickupPlace = text(r.pickupPlace, 120);
   if (pickupPlace.length < MIN_PICKUP_PLACE) return null;
-  const stay = r.stay === true;
+  // A day-only trip has no night's stay, and its breakfast comes with the entry.
+  const stay = r.stay === true && !rules.dayOnly;
   const activities = Array.isArray(r.activities)
     ? activeActivities(tripActivities(tripId).filter((a) => (r.activities as unknown[]).includes(a)), guests, stay)
     : [];
@@ -1209,7 +1393,7 @@ export function readTripSelection(raw: unknown, rates: TripRates, now: Date = ne
     pickupCoords: coords(r.pickupCoords),
     lunch: r.lunch,
     lunchBudget: lunchBudget as number,
-    breakfast: r.breakfast === true,
+    breakfast: r.breakfast === true && !rules.mealsIncluded,
     dinner: r.dinner === true,
     guide: rules.guideFor(r.vehicle),
     activities,
@@ -1230,15 +1414,17 @@ export function tripSummaryLines(sel: TripSelection): string[] {
     sel.pickupCoords ? `Pickup map: ${pickupMapLink(sel.pickupCoords)}` : null,
     `Vehicle: ${sel.vehicle}`,
     `Guests: ${guests.join("; ")}${sel.guests.infants ? `; aged 5 or under: ${sel.guests.infants}` : ""}`,
-    `Lunch: ${sel.lunch === "none" ? "removed, quote by hand" : sel.lunch === "chosen" ? `budget of ${sel.lunchBudget} RWF per guest` : "basic lunch"}`,
+    `Lunch: ${sel.lunch === "none" ? "removed, quote by hand" : sel.lunch === "chosen" ? `budget of ${sel.lunchBudget} RWF per guest` : TRIP_RULES[sel.tripId].mealsIncluded ? "breakfast and local food at the farm, in the farm day" : "basic lunch"}`,
     sel.breakfast ? "Breakfast: yes, to quote" : null,
     sel.dinner ? "Dinner: yes, to quote" : null,
     sel.stay ? "Accommodation near the park: one night, to quote" : null,
     staysOvernight(sel.activities, sel.stay) ? "Overnight: second day (car, driver's stay, entry) to quote" : null,
     sel.guide ? "Park guide: yes" : null,
     sel.activities.length ? `Activities: ${sel.activities.join(", ")}` : null,
+    sel.activities.some(isQuotedActivity) ? `Activities to quote: ${sel.activities.filter(isQuotedActivity).join(", ")}` : null,
     sel.extraStops ? `Extra stops to quote: ${sel.extraStops}` : null,
     sel.activities.includes("gorillas") ? "Gorilla permits: check availability before confirming" : null,
+    hasQuotedChildren(sel.guests, sel.tripId) ? "Children's farm day price: to quote" : null,
     sel.tripId === "nyungwe" ? "Park registration: collect each guest's name, sex, age, nationality and residence; zipline guests sign the waiver" : null,
   ].filter((l): l is string => l !== null);
 }

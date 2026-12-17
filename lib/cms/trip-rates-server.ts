@@ -4,7 +4,7 @@
  * to DEFAULT_TRIP_RATES when the database is empty or unreachable.
  */
 import { isMongoConfigured } from "@/lib/mongodb";
-import { DEFAULT_TRIP_RATES, type TripRates } from "@/lib/trips";
+import { BOOKABLE_TRIPS, DEFAULT_TRIP_RATES, MAX_TRIP_GUESTS, type TripGroupLimit, type TripId, type TripRates } from "@/lib/trips";
 import { CMS_TAGS, cachedRead, collection, invalidate } from "./server";
 import { Reader, obj, type Parsed } from "./parse";
 
@@ -21,6 +21,8 @@ const strip = (d: TripRatesDoc): TripRates => ({
   safariCarUsd: d.safariCarUsd ?? DEFAULT_TRIP_RATES.safariCarUsd,
   vehicleFeeUsd: d.vehicleFeeUsd ?? DEFAULT_TRIP_RATES.vehicleFeeUsd,
   snacksPerGuest: d.snacksPerGuest ?? DEFAULT_TRIP_RATES.snacksPerGuest,
+  // Each trip's own, or its default for a trip saved before it had one.
+  groups: Object.fromEntries(BOOKABLE_TRIPS.map((id) => [id, d.groups?.[id] ?? DEFAULT_TRIP_RATES.groups[id]])) as Record<TripId, TripGroupLimit>,
 });
 
 const loadRates = cachedRead("trip-rates", CMS_TAGS.tripRates, async (): Promise<TripRates> => {
@@ -51,7 +53,17 @@ export function parseTripRates(body: unknown, current: TripRates): Parsed<TripRa
   const eurToRwf = r.number(b.eurToRwf, "eurToRwf", { min: 1, max: 100_000 });
   const latestPickup = r.text(b.latestPickup, "latestPickup", { max: 5, required: true });
   if (latestPickup && !/^0[4-9]:(00|30)$/.test(latestPickup)) r.fail("latestPickup", "invalid");
+  // Each trip's group size. Field errors are keyed "groups.<trip>.<field>".
+  const g = obj(b.groups);
+  const groups = Object.fromEntries(BOOKABLE_TRIPS.map((id) => {
+    const row = obj(g[id]);
+    const maxGuests = r.number(row.maxGuests, `groups.${id}.maxGuests`, { min: 1, max: MAX_TRIP_GUESTS, integer: true });
+    const contactAbove = r.number(row.contactAbove, `groups.${id}.contactAbove`, { min: 0, max: MAX_TRIP_GUESTS, integer: true });
+    if (contactAbove >= maxGuests) r.fail(`groups.${id}.contactAbove`, "invalid");
+    return [id, { maxGuests, contactAbove }];
+  })) as Record<TripId, TripGroupLimit>;
   return r.result<TripRates>({
+    groups,
     usdToRwf,
     eurToRwf,
     rateUpdatedAt: usdToRwf !== current.usdToRwf || eurToRwf !== current.eurToRwf || !current.rateUpdatedAt ? Date.now() : current.rateUpdatedAt,

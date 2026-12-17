@@ -86,7 +86,8 @@ export function BookingRequestForm({
     startDate: isoDate(params?.get("date") ?? null),
     endDate: "",
     guests: Math.max(1, Math.min(Number(params?.get("guests")) || 2, 50)),
-    interests: "",
+    // A trip card with no booking page of its own sends its place (?place=Lake Kivu): the request starts from it.
+    interests: (params?.get("place") ?? "").slice(0, BOOKING_LIMITS.interests),
     budget: "" as BudgetBand | "",
     name: "",
     phone: "",

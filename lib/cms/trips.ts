@@ -76,6 +76,12 @@ export const TRIP_PAGES = {
     // PICTURE, for Lionel to place: Bisoke for now; Page content replaces it.
     media: [{ key: "hero", kind: "photo", default: "/backgrounds/bisoke.jpg" }],
   },
+  bigogwe: {
+    words: ["Trips.bigogwe", "Trips.builder", "Trips.recap", "Brands.iwacu.meta.tripBigogwe"],
+    skip: ["Trips.bigogwe.name", "Trips.bigogwe.summary"],
+    // PICTURE, for Lionel to place: the trip card's Bigogwe photo for now; Page content replaces it.
+    media: [{ key: "hero", kind: "photo", default: "/activities/bigogwe/cover.jpg" }],
+  },
 } as const satisfies Record<string, { words: readonly string[]; skip: readonly string[]; media: readonly { key: string; kind: "photo" | "link"; default: string }[] }>;
 
 export const isTripPage = (slug: string): slug is keyof typeof TRIP_PAGES => Object.hasOwn(TRIP_PAGES, slug);
@@ -100,6 +106,9 @@ export const sizedPhoto = (url: string, width: number) =>
 /** Only a trip open for booking has a recap. */
 export const hasRecap = (trip: { status: TripStatus }) => trip.status === "live";
 
+/** The custom trip request, with the place filled in: an open trip with no booking page of its own yet. The team quotes it. */
+export const tripRequestHref = (name: string) => `/iwacu/reserve?tab=custom&place=${encodeURIComponent(name)}`;
+
 export const localizeTrip = (trip: AdminTrip, locale: CmsLocale): PublicTrip => ({
   id: trip.slug,
   category: trip.category,
@@ -107,8 +116,12 @@ export const localizeTrip = (trip: AdminTrip, locale: CmsLocale): PublicTrip => 
   name: pick(trip.name, locale),
   summary: pick(trip.summary, locale),
   image: trip.image ? sizedPhoto(trip.image, 1000) : null,
-  // An open trip with its own page (TRIP_PAGES) leads there even when Admin → Trips leaves the link empty.
+  // An open trip leads, with Admin → Trips' link left empty, to its own page (TRIP_PAGES), then its
+  // recap, then the custom trip request with the place filled in, so every open card can be booked.
   href: trip.status === "maintenance" ? null
-    : trip.href || (hasRecap(trip) && isTripPage(trip.slug) ? `/iwacu/trips/${trip.slug}` : null) || (hasRecap(trip) && trip.photos.length ? `/iwacu/trips/${trip.slug}/recap` : null),
+    : trip.href
+      || (hasRecap(trip) && isTripPage(trip.slug) ? `/iwacu/trips/${trip.slug}` : null)
+      || (hasRecap(trip) && trip.photos.length ? `/iwacu/trips/${trip.slug}/recap` : null)
+      || (trip.status === "live" ? tripRequestHref(pick(trip.name, locale)) : null),
   photos: trip.photos,
 });

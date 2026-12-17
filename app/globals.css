@@ -264,6 +264,25 @@
   --ring: #2F3E46;
 }
 
+/* Bigogwe: the cattle hills. Pasture-green actions, a dry-hay accent, a cream milk ground.
+   White on pasture 7.7:1; ink on hay 8:1; pasture on the ground 6.7:1; muted text 6.3:1. */
+[data-trip="bigogwe"] {
+  --background: #F1F0E4;
+  --primary: #3E5B2B;
+  --primary-hover: #304722;
+  --primary-foreground: #ffffff;
+  --secondary: #D8A23A;
+  --secondary-hover: #BF8C2A;
+  --secondary-foreground: var(--brand-ink);
+  --muted: #E3E3D2;
+  --muted-foreground: #535A45;
+  --accent: #D8A23A;
+  --accent-foreground: var(--brand-ink);
+  --border: #D8D9C4;
+  --input: #F1F0E4;
+  --ring: #3E5B2B;
+}
+
 /* Volcanoes' doors: a card for one place opens the trip in that place's own feel
    (data-feel, from ?feel= or the activity picked). Same page, re-pointed colours. */
 /* Bisoke: its crater lake. Lake teal, a moss accent.
@@ -365,6 +384,13 @@
     url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='120' viewBox='0 0 220 120'%3E%3Cg fill='none' stroke='%232F3E46' stroke-opacity='0.07' stroke-width='1.2'%3E%3Cpath d='M0 100 Q55 30 110 70 T220 50'/%3E%3Cpath d='M0 112 Q55 48 110 84 T220 66'/%3E%3Cpath d='M0 88 Q55 14 110 56 T220 34'/%3E%3C/g%3E%3C/svg%3E");
 }
 
+[data-trip="bigogwe"].trip-ground {
+  background-image:
+    linear-gradient(to bottom, rgb(255 255 255 / 0.5), transparent 30%),
+    radial-gradient(ellipse 70% 45% at 15% 100%, rgb(62 91 43 / 0.14), transparent 70%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='120' viewBox='0 0 240 120'%3E%3Cg fill='none' stroke='%233E5B2B' stroke-opacity='0.07' stroke-width='1.2'%3E%3Cpath d='M0 96 Q60 60 120 84 T240 72'/%3E%3Cpath d='M0 110 Q60 76 120 98 T240 88'/%3E%3C/g%3E%3C/svg%3E");
+}
+
 /* The hero photo's shade: plain on any other trip, warm dusk on the savanna, green shade in the forest. */
 .trip-hero-tint {
   background: rgb(0 0 0 / 0.45);
@@ -374,6 +400,9 @@
 }
 [data-trip="volcanoes"] .trip-hero-tint {
   background: linear-gradient(to top, rgb(34 45 51 / 0.8), rgb(0 0 0 / 0.35) 55%, rgb(127 166 80 / 0.12));
+}
+[data-trip="bigogwe"] .trip-hero-tint {
+  background: linear-gradient(to top, rgb(48 71 34 / 0.8), rgb(0 0 0 / 0.35) 55%, rgb(216 162 58 / 0.15));
 }
 [data-trip="nyungwe"] .trip-hero-tint {
   background: linear-gradient(to top, rgb(22 58 38 / 0.8), rgb(0 0 0 / 0.35) 55%, rgb(141 178 85 / 0.15));
