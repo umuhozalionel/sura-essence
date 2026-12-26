@@ -32,7 +32,7 @@ export type RequestKind = "corporate" | "package" | "custom_itinerary";
 type ReadableParams = { get(name: string): string | null };
 
 const cx = {
-  label: "text-xs font-bold text-muted-foreground uppercase tracking-wider",
+  label: "text-sm font-bold text-foreground",
   input:
     "h-14 bg-card border border-border rounded-xl text-base sm:text-sm font-semibold text-foreground placeholder:text-muted-foreground placeholder:font-medium shadow-sm shadow-black/[0.02] hover:border-muted-foreground/40 focus-visible:ring-4 focus-visible:ring-primary/10 focus-visible:ring-offset-0 focus-visible:border-primary transition-all",
   select:
@@ -271,7 +271,7 @@ export function BookingRequestForm({
                         className={`min-h-14 rounded-xl border p-4 text-left transition-colors ${on ? "border-primary bg-primary/5 ring-1 ring-primary/20" : "border-border bg-card hover:border-muted-foreground/40"}`}
                       >
                         <span className="block text-sm font-extrabold text-foreground">{p.title}</span>
-                        <span className="mt-1 block text-xs font-semibold text-muted-foreground">
+                        <span className="mt-1 block text-sm font-semibold text-foreground/80">
                           {t("package.perGuest", { price: `${format.number(p.amount)} ${p.currency}` })}
                         </span>
                       </button>
@@ -380,7 +380,7 @@ export function BookingRequestForm({
         <div className="flex flex-col gap-4 @xl:flex-row @xl:items-center @xl:gap-6 @2xl:gap-8">
           <div className="flex-1 min-w-0">
             <div className="flex justify-between items-end gap-4 @xl:flex-col @xl:items-start @xl:gap-0 @2xl:flex-row @2xl:justify-start @2xl:items-baseline @2xl:gap-4">
-              <span className="text-xs font-extrabold text-muted-foreground uppercase tracking-widest">{tf("totalEstimate")}</span>
+              <span className="text-sm font-extrabold text-foreground/80">{tf("totalEstimate")}</span>
               {estimate ? (
                 <span className="text-2xl @2xl:text-3xl font-extrabold text-foreground tracking-tighter">
                   {format.number(estimate.amount)} <span className="text-sm text-primary">{estimate.currency}</span>
@@ -389,14 +389,14 @@ export function BookingRequestForm({
                 <span className="text-sm font-extrabold text-foreground">{t("quoteOnRequest")}</span>
               )}
             </div>
-            <p className="mt-1 text-xs font-semibold text-muted-foreground text-right @xl:text-left">
+            <p className="mt-1 text-sm font-semibold text-foreground/80 text-right @xl:text-left">
               {estimate ? t("package.priceNote", { guests: form.guests }) : t("quoteNote")}
             </p>
           </div>
           <button
             type="submit"
             disabled={state === "saving"}
-            className="h-14 short:h-11 px-6 @2xl:min-w-[260px] inline-flex items-center justify-center rounded-xl bg-foreground hover:bg-primary text-white font-extrabold uppercase tracking-widest text-xs shadow-lg shadow-black/10 transition-colors duration-300 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-primary/30 disabled:opacity-70"
+            className="h-14 short:h-11 px-6 @2xl:min-w-[260px] inline-flex items-center justify-center rounded-xl bg-foreground hover:bg-primary text-white font-extrabold text-sm shadow-lg shadow-black/10 transition-colors duration-300 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-primary/30 disabled:opacity-70"
           >
             {state === "saving" ? tf("submitting") : t(`${kind}.submit`)}
             {state === "saving"
@@ -404,7 +404,7 @@ export function BookingRequestForm({
               : <ArrowRight className="ml-3 w-4 h-4" aria-hidden="true" />}
           </button>
         </div>
-        <div aria-live="polite" className="empty:hidden mt-3 text-xs font-semibold">
+        <div aria-live="polite" className="empty:hidden mt-3 text-sm font-semibold">
           {shownError ? (
             <p className="text-destructive">{shownError}</p>
           ) : state === "notSaved" ? (

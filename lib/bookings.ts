@@ -48,6 +48,8 @@ export const isBookingBrand = (v: unknown): v is BookingBrand => BOOKING_BRANDS.
 export const isBookingService = (v: unknown): v is BookingService => BOOKING_SERVICES.includes(v as BookingService);
 /** Whether a service is a car booking (trip type, vehicle class). Old bookings without a service are. */
 export const needsVehicle = (service: BookingService | null) => !service || !NO_VEHICLE_SERVICES.includes(service);
+/** Rides the website may send without a price: the place wasn't found, or its road couldn't be measured. */
+const mayAwaitPrice = (service: BookingService | null) => service === "airport" || service === "inter_city" || service === "hourly";
 export const isQuoteOnRequest = (service: BookingService | null) => !!service && QUOTE_ON_REQUEST_SERVICES.includes(service);
 
 /** A blank booking for the "Log a booking" form. */
@@ -214,8 +216,9 @@ export function parseBooking(raw: unknown): ParsedBooking {
 
   const totalRaw = typeof r.grandTotal === "string" ? r.grandTotal.replace(/[\s,]/g, "") : r.grandTotal;
   const blankTotal = totalRaw === "" || totalRaw === undefined || totalRaw === null;
-  // Corporate and custom itinerary requests may wait for the team's quote.
-  const grandTotal: number | null = blankTotal ? (isQuoteOnRequest(service) ? null : NaN) : Number(totalRaw);
+  // Corporate and custom itinerary requests may wait for the team's quote. A ride may only when
+  // that is said outright (null): a total left blank by an admin is still a mistake.
+  const grandTotal: number | null = blankTotal ? (isQuoteOnRequest(service) || (totalRaw === null && mayAwaitPrice(service)) ? null : NaN) : Number(totalRaw);
   if (grandTotal !== null) {
     if (Number.isNaN(grandTotal)) errors.grandTotal = blankTotal ? "required" : "invalid";
     else if (!Number.isInteger(grandTotal) || grandTotal < 0 || grandTotal > BOOKING_LIMITS.maxTotal) errors.grandTotal = "invalid";

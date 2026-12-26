@@ -8,7 +8,7 @@ import React, {
   useCallback,
 } from "react";
 import { useSearchParams } from "next/navigation";
-import { useRouter } from "@/i18n/navigation";
+import { Link, useRouter } from "@/i18n/navigation";
 import { BookingRequestForm, type RequestKind } from "@/components/booking-requests";
 import { EMPTY_REQUEST, PHONE, bookingRef, confirmationHref, saveBooking } from "@/components/booking-submit";
 import type { ReservableExperience } from "@/lib/cms/site-data";
@@ -57,6 +57,8 @@ import {
   DESTINATIONS,
   HIRE_HOUR_OPTIONS,
   VEHICLES,
+  isOffered,
+  SELF_DRIVE_CAUTION_RWF,
   destinationPrice,
   getVehicle,
   priceNoteKind,
@@ -64,13 +66,23 @@ import {
   type PriceNoteKind,
   type PricingConfig,
   type Quote,
+  cabReaches,
 } from "@/lib/pricing";
-import { usePricingState } from "@/components/pricing-provider";
+import { useHolidayNote, usePricingState } from "@/components/pricing-provider";
+import { PlaceOptions, usePlaceKeys, useGeolocation, usePlaceName, usePlaceSearch, type PlaceSearch } from "@/components/place-search";
+import { AIRPORT_PLACE, type FoundPlace } from "@/lib/places";
+import { mapLink, type Road } from "@/lib/road";
+import { useRoad } from "@/lib/use-road";
 import {
+  areaOf, carDaysNote, isPast, nowInRwanda, hasHolidayPrice, hireLeavesKigali, lateDeparture, lateReturn, suggestedVehicle,
+  noPriceReason,
   quoteRequest,
+  roadPoints,
+  usesRoad,
   type BookingRequest,
   type Place,
   type PricingFields,
+  type RideArea,
   type Schedule,
 } from "@/lib/booking-request";
 import { useSiteContact } from "@/components/site-settings-provider";
@@ -81,43 +93,25 @@ import { whatsAppHref } from "@/lib/cms/site-settings";
 ───────────────────────────────────────────────────────── */
 
 /** Tabs that book a car (the booking steps); the request tabs have forms of their own (components/booking-requests.tsx). */
-type CarTabId = "city" | "hourly" | "tour" | "country";
+type CarTabId = "city" | "hourly" | "self" | "tour" | "country";
 type TabId = CarTabId | RequestKind;
 /** What the City tab offers: Airport and A to B, both transfers. */
 type CityServiceId = "airport" | "inter_city";
 type TransferServiceId = CityServiceId;
 
 /**
- * Each brand's tabs, in order. SURA Movana: rides, transfers, drivers and
- * corporate requests. SURA Iwacu: Kigali tours, trips to a destination,
+ * Each brand's tabs, in order. SURA Movana: rides, transfers, drivers, self-drive
+ * cars and corporate requests. SURA Iwacu: Kigali tours, trips to a destination,
  * experience packages and custom itineraries.
  */
 const BRAND_TABS: Record<BookingBrand, readonly TabId[]> = {
-  movana: ["city", "hourly", "corporate"],
+  movana: ["city", "hourly", "self", "corporate"],
   iwacu: ["tour", "package", "custom_itinerary"],
 };
 const isRequestTab = (tab: TabId): tab is RequestKind =>
   tab === "corporate" || tab === "package" || tab === "custom_itinerary";
 /** The brand's first car tab: what a request tab's car form falls back on. */
 const firstCarTab = (brand: BookingBrand) => BRAND_TABS[brand].find((x) => !isRequestTab(x)) as CarTabId;
-
-interface LatLon {
-  lat: number;
-  lon: number;
-}
-
-/** Normalised result from the Photon OSM API */
-interface OSMSuggestion {
-  displayName: string;
-  lat: number;
-  lon: number;
-}
-
-/** Raw feature shape returned by photon.komoot.io */
-interface PhotonFeature {
-  properties: { name?: string; city?: string };
-  geometry: { coordinates: [number, number] }; // [lon, lat]
-}
 
 /** A destination from lib/pricing.ts, with its name from the messages. */
 interface RwandaSite {
@@ -217,12 +211,20 @@ interface TourState extends Schedule {
   days: number;
 }
 
-/** Hourly: the car (and driver) for a few hours. No luggage, no return leg. */
+/**
+ * Driver hire (a car and driver for a few hours) and Self-drive (withDriver: false): the car for a few hours
+ * in Kigali, or for whole days out of it. No luggage, no return leg.
+ */
 interface HourlyState extends Schedule {
   kind: "hourly";
   hours: string;
+  /** Self-drive out of Kigali: how many days the customer keeps the car. */
+  days: number;
   withDriver: boolean;
   pickup: Place;
+  /** The answer to "Staying in Kigali?" is no: then dropoff says where to. */
+  leavesKigali: boolean;
+  dropoff: Place;
 }
 
 /** Trips: a drive to a destination elsewhere in Rwanda. */
@@ -241,9 +243,19 @@ type ServiceState = TransferState | TourState | HourlyState | TripState;
 type ServiceKind = ServiceState["kind"];
 type ServiceOf<K extends ServiceKind> = Extract<ServiceState, { kind: K }>;
 
+/** The places chosen so far, and the road between them once it's measured. */
+export interface MapRoute {
+  pickup: Coords | null;
+  stops: Coords[];
+  dropoff: Coords | null;
+  road: Road | null;
+}
+
 interface BookingFormProps {
-  /** Puts a pickup or drop-off on the map; null takes it off. */
-  onRouteUpdate: (type: "pickup" | "dropoff", coords: Coords | null) => void;
+  /** Called with what the map should show whenever it changes. */
+  onRouteUpdate?: (route: MapRoute) => void;
+  /** The home page: the trip and its price on one card, then "Continue booking" opens the full page filled in. */
+  short?: boolean;
   /** Whose form: its tabs and its confirmation page. */
   brand: BookingBrand;
   /** SURA Iwacu: the experience packages that can be booked. */
@@ -257,7 +269,6 @@ interface BookingFormProps {
 const SCENIC_BG = "/scenic/aerial-view.jpg";
 const LAST_STEP = 2;
 const MAX_DAYS = 30;
-const OSM_BIAS = { lat: -1.9441, lon: 30.0619 } satisfies LatLon; // Kigali centre
 
 /**
  * Every price comes from lib/pricing.ts — vehicle classes, destinations and the
@@ -269,119 +280,6 @@ const OSM_BIAS = { lat: -1.9441, lon: 30.0619 } satisfies LatLon; // Kigali cent
    CUSTOM HOOKS
 ───────────────────────────────────────────────────────── */
 
-/**
- * Debounced geocoding search against the Photon/OSM API.
- * Returns normalised suggestions, a loading flag, and any error message.
- */
-function useOSMSearch(query: string, debounceMs = 500) {
-  const te = useTranslations("BookingForm.errors");
-  const [suggestions, setSuggestions] = useState<OSMSuggestion[]>([]);
-  const [isLoading, setIsLoading]     = useState(false);
-  const [error, setError]             = useState<string | null>(null);
-
-  useEffect(() => {
-    if (query.length < 3) return;
-    // Abort the request for an older query, so a slow answer can't replace a newer one.
-    const controller = new AbortController();
-    let superseded = false;
-    const timerId = setTimeout(async () => {
-      setIsLoading(true);
-      setError(null);
-      try {
-        const url = new URL("https://photon.komoot.io/api/");
-        url.searchParams.set("q",     query);
-        url.searchParams.set("lat",   String(OSM_BIAS.lat));
-        url.searchParams.set("lon",   String(OSM_BIAS.lon));
-        url.searchParams.set("limit", "5");
-
-        const giveUp = setTimeout(() => controller.abort(), 8000);
-        const res = await fetch(url.toString(), { signal: controller.signal }).finally(() => clearTimeout(giveUp));
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-
-        const data = await res.json();
-        setSuggestions(
-          (data.features as PhotonFeature[]).map((f) => ({
-            displayName: [f.properties.name, f.properties.city]
-              .filter(Boolean)
-              .join(", "),
-            lat: f.geometry.coordinates[1],
-            lon: f.geometry.coordinates[0],
-          }))
-        );
-      } catch {
-        if (superseded) return;
-        // Unreachable, slow (8 s) or rate-limited: say so; the field still takes typed text.
-        setError(te("searchUnavailable"));
-        setSuggestions([]);
-      } finally {
-        if (!superseded) setIsLoading(false);
-      }
-    }, debounceMs);
-
-    return () => {
-      superseded = true;
-      clearTimeout(timerId);
-      controller.abort();
-      setIsLoading(false);
-    };
-  }, [query, debounceMs, te]);
-
-  // Too short to search: no suggestions, including any left from a longer query.
-  return { suggestions: query.length < 3 ? [] : suggestions, isLoading, error };
-}
-
-/**
- * Browser Geolocation + Photon reverse-geocoding.
- * Returns a `locate` callback that calls `onSuccess` with coords and name,
- * plus a loading flag and any user-visible error.
- */
-function useGeolocation() {
-  const t = useTranslations("BookingForm");
-  const te = useTranslations("BookingForm.errors");
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError]         = useState<string | null>(null);
-
-  const locate = useCallback(
-    (onSuccess: (coords: [number, number], name: string) => void) => {
-      if (!navigator.geolocation) {
-        setError(te("geolocationUnsupported"));
-        return;
-      }
-      setIsLoading(true);
-      setError(null);
-
-      navigator.geolocation.getCurrentPosition(
-        async ({ coords }) => {
-          const { latitude, longitude } = coords;
-          try {
-            const res = await fetch(
-              `https://photon.komoot.io/reverse?lat=${latitude}&lon=${longitude}`
-            );
-            if (!res.ok) throw new Error(`HTTP ${res.status}`);
-            const data = await res.json();
-            const f    = data.features[0] as PhotonFeature;
-            const name = [f.properties.name ?? t("currentLocation"), f.properties.city]
-              .filter(Boolean)
-              .join(", ");
-            onSuccess([latitude, longitude], name);
-          } catch {
-            setError(te("reverseFailed"));
-          } finally {
-            setIsLoading(false);
-          }
-        },
-        () => {
-          setError(te("locationDenied"));
-          setIsLoading(false);
-        }
-      );
-    },
-    [t, te]
-  );
-
-  return { locate, isLoading, error };
-}
-
 /* ─────────────────────────────────────────────────────────
    SERVICE STATE
 ───────────────────────────────────────────────────────── */
@@ -391,8 +289,8 @@ const NO_PLACE: Place = { name: "", coords: null };
 /** A blank service for a tab (and, on the City tab, a sub-service). */
 function freshService(tab: CarTabId, cityService: CityServiceId = "airport"): ServiceState {
   const schedule: Schedule = { date: "", time: "" };
-  if (tab === "hourly") {
-    return { kind: "hourly", ...schedule, hours: "3", withDriver: true, pickup: NO_PLACE };
+  if (tab === "hourly" || tab === "self") {
+    return { kind: "hourly", ...schedule, hours: "3", days: 1, withDriver: tab === "hourly", pickup: NO_PLACE, leavesKigali: false, dropoff: NO_PLACE };
   }
   if (tab === "country") {
     return {
@@ -411,7 +309,7 @@ function freshService(tab: CarTabId, cityService: CityServiceId = "airport"): Se
 }
 
 function tabOf(service: ServiceState): CarTabId {
-  if (service.kind === "hourly") return "hourly";
+  if (service.kind === "hourly") return service.withDriver ? "hourly" : "self";
   if (service.kind === "trip") return "country";
   if (service.kind === "tour") return "tour";
   return "city";
@@ -429,6 +327,9 @@ function tripChoiceFor(service: ServiceState): TripChoice {
   return service.serviceType === "inter_city" ? "rideMode" : null; // Airport: flat rate, driver included
 }
 
+/** Self-drive out of Kigali is counted in days; everything else on these tabs in hours. */
+const keepsDays = (service: HourlyState) => !service.withDriver && service.leavesKigali;
+
 /** The last day of a service that starts on `date` and runs for `days` days. */
 function lastDay(date: string, days: number): string | null {
   if (!date || days <= 1) return null;
@@ -438,21 +339,27 @@ function lastDay(date: string, days: number): string | null {
 }
 
 /** What pricing needs from the current service (lib/booking-request.ts prices it). */
-function pricingFieldsFor(service: ServiceState): PricingFields {
+function pricingFieldsFor(service: ServiceState, road: Road | null): PricingFields {
   const base = {
     pickup: service.pickup, stops: [], dropoff: null, rideMode: null, withDriver: true,
     hours: null, destinationId: null, days: null, returnTrip: false,
+    leavesKigali: false, startDate: service.date, time: service.time, returnLeg: null, road,
   };
   switch (service.kind) {
     case "transfer":
       return {
         ...base, service: service.serviceType, rideMode: service.rideMode, stops: service.stops,
         dropoff: service.dropoff, returnTrip: service.returnTrip,
+        returnLeg: service.returnTrip ? { date: service.returnDate, time: service.returnTime } : null,
       };
     case "tour":
       return { ...base, service: "city_tour", withDriver: service.withDriver, days: service.days };
     case "hourly":
-      return { ...base, service: "hourly", withDriver: service.withDriver, hours: parseInt(service.hours, 10) };
+      return {
+        ...base, service: "hourly", withDriver: service.withDriver,
+        ...(keepsDays(service) ? { days: service.days } : { hours: parseInt(service.hours, 10) }),
+        leavesKigali: service.leavesKigali, dropoff: service.dropoff,
+      };
     case "trip":
       return {
         ...base, service: "trip", withDriver: service.withDriver, destinationId: service.destinationId || null,
@@ -465,19 +372,20 @@ function pricingFieldsFor(service: ServiceState): PricingFields {
  * The quote for the current service, from lib/pricing.ts.
  * null until there's enough to price (e.g. no destination picked yet).
  */
-function quoteFor(service: ServiceState, vehicleId: string, cfg: PricingConfig): Quote | null {
-  return quoteRequest(pricingFieldsFor(service), vehicleId, cfg);
+function quoteFor(service: ServiceState, road: Road | null, vehicleId: string, cfg: PricingConfig): Quote | null {
+  return quoteRequest(pricingFieldsFor(service, road), vehicleId, cfg);
 }
 
 /* ─────────────────────────────────────────────────────────
    LINK PRE-SELECTION
    A link can open the form with a service already chosen and filled in:
      /book?tab=hourly&hours=3
+     /book?tab=self&area=country&days=2
      /book?tab=city&serviceType=airport&date=2026-11-02&passengers=2
      /book?tab=country&dest=musanze&vehicle=suv&driver=self
      /book?tour=gisozi&date=2026-11-02
      /book?tab=city&serviceType=inter_city&pickup=Kigali%20Heights&pickupLat=-1.95&pickupLon=30.09
-   tab          Movana: city | hourly | corporate
+   tab          Movana: city | hourly | self (also hourly with driver=self) | corporate
                 Iwacu: tour | country (also "trips") | package | itinerary (also "custom")
                 A tab the other brand offers falls back on this brand's first tab.
    serviceType  airport | inter_city → City tab;  city_tour → Tour tab
@@ -488,19 +396,21 @@ function quoteFor(service: ServiceState, vehicleId: string, cfg: PricingConfig):
    vehicle      a class id from lib/pricing.ts VEHICLES (sedan, suv, premium_suv…)
    rideMode     cab | private          driver  with | self
    pickup, pickupLat, pickupLon     the pickup address (coords put it on the map)
-   dropoff, dropoffLat, dropoffLon  the drop-off address (Airport / A to B)
+   dropoff, dropoffLat, dropoffLon  the drop-off address (Airport / A to B, or an hourly hire that leaves Kigali)
+   area         kigali | country (leaves=1 on an old driver hire link means country)
+   step         route: open on the second step
    date         YYYY-MM-DD             time  HH:MM
    passengers   a number (capped by the vehicle)
-   days         a number of days (tours and trips)
+   days         a number of days (tours, trips, and self-drive out of Kigali)
    Without `tab`, the tab follows from tour, serviceType, hours or dest. Anything
    unknown is ignored, so an old or mistyped link still opens a working form.
 ───────────────────────────────────────────────────────── */
 
 type ReadableParams = { get(name: string): string | null };
-type Preset = { vehicle: VehicleChoice; service: ServiceState; site: RwandaSite | null; requestTab: RequestKind | null };
+type Preset = { vehicle: VehicleChoice; service: ServiceState; site: RwandaSite | null; requestTab: RequestKind | null; area: RideArea | null };
 
 const TAB_ALIASES: Record<string, TabId> = {
-  city: "city", hourly: "hourly", corporate: "corporate",
+  city: "city", hourly: "hourly", self: "self", corporate: "corporate",
   tour: "tour", tours: "tour", country: "country", trips: "country",
   package: "package", packages: "package", itinerary: "custom_itinerary", custom: "custom_itinerary",
 };
@@ -521,9 +431,9 @@ function findSite(value: string, sites: RwandaSite[]): RwandaSite | null {
   );
 }
 
-function readPreset(params: ReadableParams | null, sites: RwandaSite[], tours: TourVenue[], brand: BookingBrand): Preset {
+function readPreset(params: ReadableParams | null, sites: RwandaSite[], tours: TourVenue[], brand: BookingBrand, cfg: PricingConfig): Preset {
   const vehicle: VehicleChoice = { vehicleId: "sedan", passengers: 1 };
-  if (!params) return { vehicle, service: freshService(firstCarTab(brand)), site: null, requestTab: null };
+  if (!params) return { vehicle, service: freshService(firstCarTab(brand)), site: null, requestTab: null, area: null };
   const get = (key: string) => params.get(key)?.trim() ?? "";
   const int = (key: string, min: number, max: number) => {
     const n = Number(get(key));
@@ -541,7 +451,7 @@ function readPreset(params: ReadableParams | null, sites: RwandaSite[], tours: T
 
   // Step 1: the car and the head count.
   const vehicleId = get("vehicle");
-  if (VEHICLES.some((v) => v.id === vehicleId)) vehicle.vehicleId = vehicleId;
+  if (isOffered(vehicleId, cfg)) vehicle.vehicleId = vehicleId;
   const passengers = int("passengers", 1, getVehicle(vehicle.vehicleId).maxPassengers);
   if (passengers) vehicle.passengers = passengers;
 
@@ -560,6 +470,8 @@ function readPreset(params: ReadableParams | null, sites: RwandaSite[], tours: T
     (cityService ? "city" : validHours ? "hourly" : site ? "country" : null);
   const tab: TabId = asked && BRAND_TABS[brand].includes(asked) ? asked : BRAND_TABS[brand][0];
   const requestTab = isRequestTab(tab) ? tab : null;
+
+  const area: RideArea | null = get("leaves") === "1" ? "country" : get("area") === "kigali" || get("area") === "country" ? (get("area") as RideArea) : null;
 
   const service = freshService(requestTab ? firstCarTab(brand) : (tab as CarTabId), cityService ?? "airport");
 
@@ -588,13 +500,18 @@ function readPreset(params: ReadableParams | null, sites: RwandaSite[], tours: T
       break;
     case "hourly":
       if (validHours) service.hours = String(hours);
+      service.dropoff = place("dropoff");
+      service.leavesKigali = area === "country";
       break;
     case "trip":
       if (site) service.destinationId = site.id;
       break;
   }
 
-  return { vehicle, service, site: service.kind === "trip" ? site : null, requestTab };
+  // A car that only comes with a driver can't be driven by the customer.
+  if (tabOf(service) === "self" && !getVehicle(vehicle.vehicleId).selfDrive) vehicle.vehicleId = "sedan";
+
+  return { vehicle, service, site: service.kind === "trip" ? site : null, requestTab, area };
 }
 
 /* ─────────────────────────────────────────────────────────
@@ -602,7 +519,7 @@ function readPreset(params: ReadableParams | null, sites: RwandaSite[], tours: T
    Centralising repeated Tailwind fragments prevents drift.
 ───────────────────────────────────────────────────────── */
 const cx = {
-  label:     "text-xs 2xl:text-xs font-bold text-muted-foreground uppercase tracking-wider",
+  label:     "text-sm font-bold text-foreground",
   input:     "h-14 2xl:h-16 bg-card border border-border rounded-xl text-sm 2xl:text-base font-semibold text-foreground placeholder:text-muted-foreground placeholder:font-medium shadow-sm shadow-black/[0.02] hover:border-muted-foreground/40 focus-visible:ring-4 focus-visible:ring-primary/10 focus-visible:ring-offset-0 focus-visible:border-primary transition-all",
   iconSlot:  "absolute left-0 top-0 bottom-0 w-12 flex items-center justify-center pointer-events-none z-10",
   amber:     "text-primary",
@@ -620,36 +537,54 @@ interface OSMInputProps {
   showGPS?: boolean;
   /** Text to start with, e.g. an address passed in the link. */
   defaultValue?: string;
-  /** Called with whatever is typed, for a form that accepts a place not found in the search. */
+  /** Called with whatever is typed: the place chosen before no longer counts. */
   onType?: (text: string) => void;
+  /** Only a place from the list will do. `chosen`: one is. Says so under the field until then. */
+  mustChoose?: { chosen: boolean };
+  /** Offered before anything is typed (the airport, on an airport transfer). */
+  suggestion?: FoundPlace;
+  /** Shown under the field, e.g. the distance. */
+  children?: React.ReactNode;
 }
 
-export function OSMInput({ label, onSelect, icon: Icon, showGPS = false, defaultValue = "", onType }: OSMInputProps) {
+export function OSMInput({ label, onSelect, icon: Icon, showGPS = false, defaultValue = "", onType, mustChoose, suggestion, children }: OSMInputProps) {
   const t = useTranslations("BookingForm");
   const [query, setQuery]           = useState(defaultValue);
-  const [showDropdown, setShowDropdown] = useState(false);
+  const [open, setOpen]             = useState(false);
+  // What's in the box was picked from the list: nothing left to search for.
+  const [picked, setPicked]         = useState(defaultValue);
   const inputId                     = React.useId();
   const listId                      = `${inputId}-list`;
+  const hintId                      = `${inputId}-hint`;
+  const fieldRef                    = React.useRef<HTMLDivElement>(null);
 
-  const { suggestions, isLoading: searchLoading } = useOSMSearch(query);
-  const { locate, isLoading: gpsLoading }         = useGeolocation();
+  const { full } = usePlaceName();
+  const found = usePlaceSearch(query, query !== picked || (mustChoose !== undefined && !mustChoose.chosen));
+  const offers = useMemo<PlaceSearch | null>(() => (suggestion ? { places: [suggestion], status: "found" } : null), [suggestion]);
+  const search = !query.trim() && offers ? offers : found;
+  const { locate, isLoading: gpsLoading, error: gpsError } = useGeolocation();
 
-  const isLoading = searchLoading || gpsLoading;
+  const choose = (coords: Coords, name: string) => {
+    setQuery(name);
+    setPicked(name);
+    setOpen(false);
+    onSelect(coords, name);
+  };
+  const pick = (p: FoundPlace) => choose(p.coords, full(p));
 
-  const handleSelect = (s: OSMSuggestion) => {
-    setQuery(s.displayName.split(",")[0]);
-    onSelect([s.lat, s.lon], s.displayName);
-    setShowDropdown(false);
+  // On phones, bring the field up once the keyboard is out, so its list isn't hidden behind the keys.
+  const keepInView = () => {
+    if (!window.matchMedia("(max-width: 1023.98px)").matches) return;
+    setTimeout(() => fieldRef.current?.scrollIntoView({ block: "start", behavior: "smooth" }), 300);
   };
 
-  const handleGPS = () =>
-    locate((coords, name) => {
-      setQuery(name);
-      onSelect(coords, name);
-    });
+  const showList = open && search.status !== "idle" && search.status !== "loading";
+  const keys = usePlaceKeys(search, showList, pick, () => setOpen(false));
+  const busy = search.status === "loading" && open;
+  const unchosen = mustChoose !== undefined && !mustChoose.chosen && query.trim() !== "" && !open;
 
   return (
-    <div className="space-y-2 relative">
+    <div ref={fieldRef} className="space-y-2 relative scroll-mt-4">
       <Label htmlFor={inputId} className={cx.label}>{label}</Label>
       <div className="relative group">
         <div className={cx.iconSlot}>
@@ -658,61 +593,44 @@ export function OSMInput({ label, onSelect, icon: Icon, showGPS = false, default
         <Input
           id={inputId}
           value={query}
-          onChange={(e) => { setQuery(e.target.value); setShowDropdown(true); onType?.(e.target.value); }}
-          onFocus={() => suggestions.length > 0 && setShowDropdown(true)}
-          onBlur={() => setTimeout(() => setShowDropdown(false), 200)}
+          onChange={(e) => { setQuery(e.target.value); setPicked(""); setOpen(true); onType?.(e.target.value); }}
+          onFocus={() => { setOpen(true); keepInView(); }}
+          onBlur={() => setTimeout(() => setOpen(false), 200)}
+          onKeyDown={keys.onKeyDown}
           autoComplete="off"
           role="combobox"
           aria-autocomplete="list"
-          aria-controls={showDropdown ? listId : undefined}
-          aria-expanded={showDropdown}
-          className={`${cx.input} pl-12 ${showGPS ? "pr-12" : "pr-4"} ${
-            showDropdown ? "border-primary" : ""
-          }`}
+          aria-controls={showList ? listId : undefined}
+          aria-expanded={showList}
+          aria-activedescendant={keys.active >= 0 ? `${listId}-${keys.active}` : undefined}
+          aria-invalid={unchosen || undefined}
+          aria-describedby={unchosen ? hintId : undefined}
+          className={`${cx.input} pl-12 ${showGPS || busy ? "pr-12" : "pr-4"} text-ellipsis ${showList ? "border-primary" : ""}`}
           placeholder={t("searchPlaceholder", { label })}
         />
-        {showGPS && (
+        {showGPS ? (
           <button
             type="button"
-            onClick={handleGPS}
+            onClick={() => locate(choose)}
             aria-label={t("useLocation")}
             className="absolute right-1 top-1 bottom-1 w-11 rounded-lg flex items-center justify-center hover:bg-muted/70 transition-colors z-20"
           >
-            {isLoading ? (
+            {busy || gpsLoading ? (
               <Loader2 className={`w-4 h-4 animate-spin ${cx.amber}`} />
             ) : (
               <Crosshair className="w-4 h-4 text-muted-foreground" />
             )}
           </button>
+        ) : busy && (
+          <Loader2 className={`absolute right-4 top-1/2 -mt-2 w-4 h-4 animate-spin ${cx.amber}`} aria-hidden="true" />
+        )}
+        {showList && (
+          <PlaceOptions id={listId} label={t("suggestionsLabel", { label })} search={search} active={keys.active} onPick={pick} />
         )}
       </div>
-
-      <AnimatePresence>
-        {showDropdown && suggestions.length > 0 && (
-          <motion.ul
-            id={listId}
-            role="listbox"
-            aria-label={t("suggestionsLabel", { label })}
-            initial={{ opacity: 0, y: -6 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -6 }}
-            className="absolute z-50 w-full bg-card rounded-xl ring-1 ring-black/5 shadow-xl shadow-black/10 mt-2 p-1 max-h-52 overflow-y-auto"
-          >
-            {suggestions.map((s, i) => (
-              <li
-                key={i}
-                role="option"
-                aria-selected={false}
-                onMouseDown={() => handleSelect(s)}
-                className={`px-3 py-3 rounded-lg hover:bg-primary/5 cursor-pointer text-sm font-medium
-                  transition-colors text-muted-foreground hover:text-primary`}
-              >
-                {s.displayName}
-              </li>
-            ))}
-          </motion.ul>
-        )}
-      </AnimatePresence>
+      {unchosen && <p id={hintId} className="text-sm font-bold text-destructive">{t("places.choose")}</p>}
+      {gpsError && !unchosen && <p role="status" className="text-sm font-semibold text-foreground/80">{gpsError}</p>}
+      {children}
     </div>
   );
 }
@@ -782,7 +700,8 @@ interface ChoiceOption<T extends string> {
 
 interface ChoiceToggleProps<T extends string> {
   label:    string;
-  value:    T;
+  /** null: nothing chosen yet. */
+  value:    T | null;
   options:  ChoiceOption<T>[];
   onChange: (value: T) => void;
   /** Shown under the toggle, e.g. why an option is switched off. */
@@ -813,18 +732,18 @@ function ChoiceToggle<T extends string>({ label, value, options, onChange, note 
                 disabled:opacity-40 disabled:cursor-not-allowed ${
                 selected
                   ? "bg-card border-primary/30 text-primary shadow-sm"
-                  : "border-transparent text-muted-foreground hover:text-foreground disabled:hover:text-muted-foreground"
+                  : `${value === null ? "border-border bg-card shadow-sm" : "border-transparent"} text-foreground/80 hover:text-foreground disabled:hover:text-foreground/80`
               }`}
             >
-              <span className="text-xs font-extrabold uppercase tracking-widest">{o.label}</span>
-              <span className={`text-xs font-semibold ${selected ? "text-primary/80" : "text-muted-foreground"}`}>
+              <span className="text-sm font-extrabold">{o.label}</span>
+              <span className={`text-sm font-semibold ${selected ? "text-primary/80" : "text-foreground/80"}`}>
                 {o.hint}
               </span>
             </button>
           );
         })}
       </div>
-      {note && <p className="text-xs font-semibold text-muted-foreground">{note}</p>}
+      {note && <p className="text-sm font-semibold text-foreground/80">{note}</p>}
     </div>
   );
 }
@@ -852,7 +771,7 @@ function CollapsibleSection({ title, children, defaultOpen = false }: Collapsibl
         onClick={() => setOpen((prev) => !prev)}
         className="w-full flex items-center justify-between px-4 py-3.5 bg-muted/40 hover:bg-muted/70 transition-colors"
       >
-        <span className="text-xs font-extrabold uppercase tracking-widest text-muted-foreground">{title}</span>
+        <span className="text-sm font-extrabold text-foreground/80">{title}</span>
         {open
           ? <ChevronUp className="w-3.5 h-3.5 text-muted-foreground" aria-hidden="true" />
           : <ChevronDown className="w-3.5 h-3.5 text-muted-foreground" aria-hidden="true" />
@@ -900,6 +819,7 @@ function IconSlot({ icon: Icon }: { icon: React.ElementType }) {
  * defaults, and on load the browser swaps in the one pre-selected from the link.
  */
 export default function BookingForm(props: BookingFormProps) {
+  if (props.short) return <BookingFormView {...props} params={null} />;
   return (
     <Suspense fallback={<BookingFormView {...props} params={null} />}>
       <BookingFormFromUrl {...props} />
@@ -915,7 +835,7 @@ function BookingFormFromUrl(props: BookingFormProps) {
 
 // Saving (saveBooking), the reference and the phone rule live in components/booking-submit.ts.
 
-function BookingFormView({ onRouteUpdate, params, brand, experiences = [] }: BookingFormProps & { params: ReadableParams | null }) {
+function BookingFormView({ onRouteUpdate, short = false, params, brand, experiences = [] }: BookingFormProps & { params: ReadableParams | null }) {
   const contact = useSiteContact();
   const router = useRouter();
   const t = useTranslations("BookingForm");
@@ -923,11 +843,12 @@ function BookingFormView({ onRouteUpdate, params, brand, experiences = [] }: Boo
   const tTours = useTranslations("Tours");
   const format = useFormatter();
   // Live rates (kept fresh by PricingProvider); the server re-prices with the same document.
+  const holidayNote = useHolidayNote();
   const { config: pricing, revision: pricingRevision, refresh: refreshPricing } = usePricingState();
 
   // This brand's tabs, in its order.
   const allTabs          = t.raw("tabs") as TabOption[];
-  const tabs             = BRAND_TABS[brand].flatMap((id) => allTabs.filter((x) => x.id === id));
+  const tabs             = BRAND_TABS[brand].filter((id) => !short || !isRequestTab(id)).flatMap((id) => allTabs.filter((x) => x.id === id));
   const vehicleLabels    = t.raw("vehicles") as Record<string, VehicleLabel>;
   const serviceTypes     = t.raw("serviceTypes") as ServiceTypeOption[];
   const luggageOptions   = t.raw("luggageOptions") as LuggageOption[];
@@ -948,34 +869,34 @@ function BookingFormView({ onRouteUpdate, params, brand, experiences = [] }: Boo
   const tours: TourVenue[] = useMemo(() => tourCollections.flatMap((c) => c.venues), [tourCollections]);
 
   // What the link pre-selected — read once, on the first load.
-  const [preset] = useState(() => readPreset(params, sites, tours, brand));
+  const [preset] = useState(() => readPreset(params, sites, tours, brand, pricing));
 
   const [vehicle, setVehicle]               = useState<VehicleChoice>(preset.vehicle);
   const [service, setService]               = useState<ServiceState>(preset.service);
   // Set while a request tab (corporate, package, custom itinerary) is open.
   const [requestTab, setRequestTab]         = useState<RequestKind | null>(preset.requestTab);
+  // Movana, asked first: inside Kigali or the countryside. A link that names the places has answered it.
+  const [area, setArea]                     = useState<RideArea | null>(() =>
+    preset.area ?? areaOf(pricingFieldsFor(preset.service, null), pricing));
   const [customer, setCustomer]             = useState<CustomerDetails>({ name: "", phone: "", hotel: "", notes: "" });
   const [tripSearch, setTripSearch]         = useState(preset.site?.title ?? "");
   const [showTripDropdown, setShowTripDropdown] = useState(false);
-  const [step, setStep]                     = useState(0);
+  const [step, setStep]                     = useState(() => (params?.get("step") === "route" ? 1 : 0));
+  /** A to B inside Kigali is a city ride, not an inter-city one. */
+  const serviceTypeLabel = (id: string) => (id === "inter_city" && area === "kigali" ? t("cityRide") : serviceTypes.find((x) => x.id === id)?.label ?? id);
   const [formError, setFormError]           = useState<string | null>(null);
   const [submitState, setSubmitState]       = useState<"idle" | "saving" | "saved" | "notSaved">("idle");
   const [savedRef, setSavedRef]             = useState<string | null>(null);
   // Set when the rates changed while the form was open: the total that was actually sent.
   const [priceUpdated, setPriceUpdated]     = useState<number | null>(null);
+  // Final check: "Yes, these are the right places."
+  const [placesConfirmed, setPlacesConfirmed] = useState(false);
+  // The place isn't in the list: send what was typed, without a price, and the team quotes it.
+  const [askTeam, setAskTeam]               = useState(false);
   const panelRef                            = React.useRef<HTMLDivElement>(null);
   const nextStopId                          = React.useRef(0);
 
   const activeTab: TabId = requestTab ?? tabOf(service);
-
-  // Whatever the link pre-filled also goes on the map.
-  useEffect(() => {
-    const { service: s, site } = preset;
-    if (s.pickup.coords) onRouteUpdate("pickup", s.pickup.coords);
-    if (site) onRouteUpdate("dropoff", site.coords);
-    if (s.kind === "transfer" && s.dropoff.coords) onRouteUpdate("dropoff", s.dropoff.coords);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on first load
-  }, []);
 
   /* ── State updates ───────────────────────────────── */
 
@@ -985,25 +906,41 @@ function BookingFormView({ onRouteUpdate, params, brand, experiences = [] }: Boo
       setService((prev) => (prev.kind === kind ? ({ ...prev, ...changes } as ServiceState) : prev)),
     []
   );
-  const setPickup   = (place: Place) => setService((prev) => ({ ...prev, pickup: place }));
+  const setPickup   = (place: Place) => { resetChecks(); setService((prev) => ({ ...prev, pickup: place })); };
+  const setDropoff  = (place: Place) => {
+    resetChecks();
+    setService((prev) => (prev.kind === "transfer" || prev.kind === "hourly" ? { ...prev, dropoff: place } : prev));
+  };
   const setSchedule = (changes: Partial<Schedule>) => setService((prev) => ({ ...prev, ...changes }));
   const setCustomerField = (key: keyof CustomerDetails, value: string) =>
     setCustomer((prev) => ({ ...prev, [key]: value }));
+
+  /** A changed place has to be looked at again before it's sent. */
+  const resetChecks = () => {
+    setPlacesConfirmed(false);
+    setAskTeam(false);
+  };
 
   /** A new tab is a new service: nothing typed for the old one is kept or sent. */
   const switchTab = (tab: TabId) => {
     if (tab === activeTab) return;
     if (isRequestTab(tab)) {
       setRequestTab(tab);
-      onRouteUpdate("pickup", null);
-      onRouteUpdate("dropoff", null);
       return;
     }
     setRequestTab(null);
-    setService(freshService(tab));
+    const fresh = freshService(tab);
+    setService(fresh.kind === "hourly" ? { ...fresh, leavesKigali: area === "country" } : fresh);
+    if (tab === "self" && !selectedVehicle.selfDrive) chooseVehicle("sedan");
     setTripSearch("");
-    onRouteUpdate("pickup", null);
-    onRouteUpdate("dropoff", null);
+    resetChecks();
+  };
+
+  const chooseArea = (next: RideArea) => {
+    resetChecks();
+    setArea(next);
+    setFormError(null);
+    patch("hourly", { leavesKigali: next === "country" });
   };
 
   /** Airport and A to B share the City tab's places, date and stops; only the flight number is Airport's own. */
@@ -1031,24 +968,145 @@ function BookingFormView({ onRouteUpdate, params, brand, experiences = [] }: Boo
     [tripSearch, sites]
   );
 
-  const tripQuote = useMemo(() => quoteFor(service, vehicle.vehicleId, pricing), [service, vehicle.vehicleId, pricing]);
-  const total = tripQuote?.total ?? null;
+  /* ── The road: one measurement for the map, the price and the server ── */
+  const points = useMemo(() => roadPoints(pricingFieldsFor(service, null), pricing), [service, pricing]);
+  const { road, status: roadStatus } = useRoad(requestTab ? null : points);
+
+  // What the map shows. Reported to the page, which owns the map.
+  const mapRoute = useMemo<MapRoute>(() => {
+    if (requestTab) return { pickup: null, stops: [], dropoff: null, road: null };
+    const to =
+      service.kind === "transfer" || (service.kind === "hourly" && service.leavesKigali) ? service.dropoff.coords :
+      service.kind === "trip" ? DESTINATIONS.find((d) => d.id === service.destinationId)?.coords ?? null : null;
+    return {
+      pickup: service.pickup.coords,
+      stops: service.kind === "transfer" ? service.stops.flatMap((s) => (s.coords ? [s.coords] : [])) : [],
+      dropoff: to,
+      road,
+    };
+  }, [service, road, requestTab]);
+  useEffect(() => onRouteUpdate?.(mapRoute), [onRouteUpdate, mapRoute]);
+
+  const tripQuote = useMemo(() => quoteFor(service, road, vehicle.vehicleId, pricing), [service, road, vehicle.vehicleId, pricing]);
 
   /* ── Cab / Private and With driver / Self-drive ──── */
   const tripChoice = tripChoiceFor(service);
   // Coach has no cab fares; Premium SUV, Luxury SUV and Coach are with-driver only.
   // The customer's own choice is kept and comes back if they switch to a class that offers it.
+  // A cab also doesn't go beyond pricing.outOfTown.taxiMaxKm.
+  const cabTooFar        = road !== null && !road.city && !cabReaches(road.carKm, pricing);
   const cabAllowed       = selectedVehicle.cab !== null;
   const selfDriveAllowed = selectedVehicle.selfDrive;
-  const rideMode: CityRideMode = !cabAllowed ? "private" : service.kind === "transfer" ? service.rideMode : "cab";
+  const rideMode: CityRideMode = !cabAllowed || cabTooFar ? "private" : service.kind === "transfer" ? service.rideMode : "cab";
   const withDriver       = !selfDriveAllowed || ("withDriver" in service ? service.withDriver : true);
+
+  /* ── Why there's no price, when there isn't one ──── */
+  const pricingFields = { ...pricingFieldsFor(service, road), withDriver };
+  const isRoadService = usesRoad(pricingFields.service);
+  const hireLeaves    = hireLeavesKigali(pricingFields, pricing);
+  const noPrice       = noPriceReason(pricingFields, pricing);
+  // Typed, but not chosen from the list.
+  const unplaced      = isRoadService && [pricingFields.pickup, ...pricingFields.stops, ...(service.kind === "transfer" || hireLeaves ? [pricingFields.dropoff] : [])]
+    .some((p) => p && p.name.trim().length >= 3 && !p.coords);
+  // Nothing the customer can do: the team sets this price.
+  const teamPrices    = (noPrice === "road" && roadStatus === "failed") || (askTeam && unplaced);
+  const outOfTown     = road !== null && !road.city;
+  // The places decide the price, so an answer that doesn't match them has to be put right.
+  const placesArea    = isRoadService ? areaOf(pricingFields, pricing) : null;
+  const wrongArea     = area !== null && placesArea !== null && placesArea !== area;
+
+  const total = noPrice || teamPrices ? null : tripQuote?.total ?? null;
+  const priceMessage =
+    teamPrices ? t("noPrice.team") :
+    noPrice === "road" ? t("noPrice.measuring") :
+    noPrice === "places" ? t(service.kind === "hourly" ? "noPrice.hirePlace" : "noPrice.choose") :
+    noPrice ? t(`noPrice.${noPrice}`, { service: serviceTypeLabel("inter_city") }) :
+    t("chooseDestination");
+
+  /** "122 km, about 2 h 45" */
+  const roadText = (r: Road) => t("road", { km: format.number(r.km, { maximumFractionDigits: r.km < 10 ? 1 : 0 }), time: driveTime(r.minutes) });
+  const driveTime = (minutes: number) => {
+    const m = Math.max(5, Math.round(minutes / 5) * 5);
+    return m < 60 ? t("minutes", { minutes: m }) : t("hoursMinutes", { hours: Math.floor(m / 60), minutes: String(m % 60).padStart(2, "0") });
+  };
 
   // The note under the total says what the price covers. It follows the quote
   // (Airport/Cab = fixed fare); before a destination is picked, the driver choice.
   const noteKind: PriceNoteKind = tripQuote
     ? priceNoteKind(tripQuote)
     : withDriver ? "withDriver" : "selfDrive";
-  const priceNote = t(`priceNotes.${noteKind}`);
+  // A car that suits the route better, with its price. The customer decides.
+  const suggested = total === null ? null : suggestedVehicle(pricingFields, vehicle.vehicleId, vehicle.passengers, pricing);
+  const suggestedPrice = suggested && quoteFor(service, road, suggested.id, pricing)?.total;
+  // Back after hours in the holiday season keeps the car one more day: say why, and what leaving earlier costs.
+  const lateText = (found: { leaveBy: string | null } | null, kind: "late" | "lateHire" | "lateBack", date: string, earlier: (time: string) => ServiceState) => {
+    if (!found) return null;
+    const backBy = `${pricing.outOfTown.backByHour}:00`;
+    // No earlier hour that day, or it has already gone: there is nothing to advise.
+    if (!found.leaveBy || isPast({ date, time: found.leaveBy })) return t(`priceNotes.${kind}Gone`, { backBy });
+    const price = quoteFor(earlier(found.leaveBy), road, vehicle.vehicleId, pricing)?.total ?? 0;
+    return t(`priceNotes.${kind}`, { backBy, leaveBy: found.leaveBy, price: `${format.number(price)} ${t("currency")}` });
+  };
+  const lateNote = total === null ? null : [
+    lateText(tripQuote?.lateDay ? lateDeparture(pricingFields, vehicle.vehicleId, pricing) : null,
+      service.kind === "hourly" && !hireLeaves ? "lateHire" : "late", service.date, (time) => ({ ...service, time })),
+    lateText(tripQuote?.lateBack ? lateReturn(pricingFields, vehicle.vehicleId, pricing) : null,
+      "lateBack", service.kind === "transfer" ? service.returnDate : "", (returnTime) => ({ ...service, returnTime }) as ServiceState),
+  ].filter(Boolean).join(" ") || null;
+  // How many days of the car the price counts, and why.
+  const daysNote = total === null ? null : carDaysNote(pricingFields, tripQuote, pricing);
+  // (A late one is explained by lateNote.)
+  const daysText = !daysNote || daysNote.why === "late" ? null : [
+    t(`carDays.${daysNote.why}`, { count: daysNote.count, hours: daysNote.hours }),
+    daysNote.afterMidnight ? t("carDays.afterMidnight") : null,
+  ].filter(Boolean).join(" ");
+  const priceNote =
+    teamPrices || noPrice ? null : [
+      outOfTown && withDriver && tripQuote?.method !== "cab" ? t("priceNotes.outOfTown") : t(`priceNotes.${noteKind}`),
+      hasHolidayPrice(pricingFields, tripQuote, pricing) ? holidayNote : null,
+      tripQuote?.noCarExtra ? t("priceNotes.noCar", { extra: `${format.number(tripQuote.noCarExtra)} ${t("currency")}` }) : null,
+    ].filter(Boolean).join(" ");
+  // Self-drive: the caution is never part of the price. Our team collects it.
+  const caution = tripChoice === "driver" && !withDriver ? `${format.number(SELF_DRIVE_CAUTION_RWF)} ${t("currency")}` : null;
+  const electricAway = (outOfTown || hireLeaves) && selectedVehicle.fuel === "electric";
+
+  const areaToggle = (
+    <ChoiceToggle<RideArea>
+      label={t("area.label")}
+      value={area}
+      onChange={chooseArea}
+      options={[
+        { id: "kigali",  label: t("area.kigali"),  hint: t("area.kigaliHint") },
+        { id: "country", label: t("area.country"), hint: t("area.countryHint") },
+      ]}
+    />
+  );
+  const areaFix = wrongArea && placesArea && (
+    <div role="alert" className="space-y-3 rounded-xl border border-secondary bg-secondary/10 px-4 py-3 text-sm font-semibold text-foreground">
+      <p>{t(`area.wrong.${placesArea}`)}</p>
+      <button
+        type="button"
+        onClick={() => chooseArea(placesArea)}
+        className="h-11 rounded-xl border border-primary bg-card px-4 font-extrabold text-primary transition-colors hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-primary/15"
+      >
+        {t("area.change", { area: t(`area.${placesArea}`) })}
+      </button>
+    </div>
+  );
+
+  // "Airport" is chosen, and neither place is the airport.
+  const airportFix = noPrice === "airport" && (
+    <div role="alert" className="space-y-3 rounded-xl border border-secondary bg-secondary/10 px-4 py-3 text-sm font-semibold text-foreground">
+      <p>{t("airportFix.text")}</p>
+      <button
+        type="button"
+        onClick={() => chooseCityService("inter_city")}
+        className="h-11 rounded-xl border border-primary bg-card px-4 font-extrabold text-primary transition-colors hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-primary/15"
+      >
+        {t("airportFix.change", { service: serviceTypeLabel("inter_city") })}
+      </button>
+    </div>
+  );
 
   const rideModeToggle = (
     <ChoiceToggle<CityRideMode>
@@ -1056,10 +1114,13 @@ function BookingFormView({ onRouteUpdate, params, brand, experiences = [] }: Boo
       value={rideMode}
       onChange={(mode) => patch("transfer", { rideMode: mode })}
       options={[
-        { id: "cab",     label: t("rideMode.cab"),     hint: t("rideMode.cabHint"), disabled: !cabAllowed },
+        { id: "cab",     label: t("rideMode.cab"),     hint: t("rideMode.cabHint"), disabled: !cabAllowed || cabTooFar },
         { id: "private", label: t("rideMode.private"), hint: t("rideMode.privateHint") },
       ]}
-      note={cabAllowed ? null : t("rideMode.cabUnavailable", { vehicle: vehicleName(selectedVehicle.id) })}
+      note={[
+        !cabAllowed ? t("rideMode.cabUnavailable", { vehicle: vehicleName(selectedVehicle.id) }) : null,
+        t(rideMode === "cab" ? "rideMode.cabExplain" : "rideMode.privateExplain", { km: pricing.outOfTown.taxiMaxKm, hours: pricing.hourly.minBilledHours }),
+      ].filter(Boolean).join(" ")}
     />
   );
 
@@ -1080,7 +1141,6 @@ function BookingFormView({ onRouteUpdate, params, brand, experiences = [] }: Boo
 
   /* ── Submission ───────────────────────────────────── */
 
-  const serviceTypeLabel = (id: string) => serviceTypes.find((x) => x.id === id)?.label ?? id;
   const tourTitle = (id: string) => tours.find((v) => v.id === id)?.title ?? "";
   const siteTitle = (id: string) => sites.find((s) => s.id === id)?.title ?? id;
 
@@ -1131,7 +1191,14 @@ function BookingFormView({ onRouteUpdate, params, brand, experiences = [] }: Boo
           endDate:     lastDay(s.date, s.days),
         };
       case "hourly":
-        return { ...base, ...none, service: "hourly", destination: "", hours: parseInt(s.hours, 10) };
+        return {
+          ...base, ...none,
+          service:      "hourly",
+          ...(keepsDays(s) ? { days: s.days, endDate: lastDay(s.date, s.days) } : { hours: parseInt(s.hours, 10) }),
+          leavesKigali: s.leavesKigali,
+          dropoff:      hireLeaves ? s.dropoff : null,
+          destination:  hireLeaves ? s.dropoff.name : "",
+        };
       case "trip":
         return {
           ...base, ...none,
@@ -1150,6 +1217,7 @@ function BookingFormView({ onRouteUpdate, params, brand, experiences = [] }: Boo
   const formatWhatsAppMessage = (r: BookingRequest, ref: string | null): string => {
     const dash = tw("empty");
     const service =
+      r.service === "hourly" && !r.withDriver ? tw(r.hours ? "serviceSelfHours" : "serviceSelf", { hours: r.hours ?? "" }) :
       r.service === "hourly" ? tw("serviceHourly", { hours: r.hours ?? "" }) :
       r.service === "trip"   ? tw("serviceCountry", { trip: r.destination || dash }) :
       tw("serviceCity", { type: serviceTypeLabel(r.service) });
@@ -1172,8 +1240,10 @@ function BookingFormView({ onRouteUpdate, params, brand, experiences = [] }: Boo
       r.stops.length ? `${tw("stops")}: ${r.stops.map((w) => w.name).join(" → ")}` : null,
       r.service === "city_tour"
         ? (r.destination ? `${tw("tour")}: ${r.destination}` : null)
-        : r.service === "hourly" ? null
+        : r.service === "hourly" && !r.destination ? null
         : `${tw("dropoff")}: ${r.destination || dash}`,
+      isRoadService && road ? `${tw("distance")}: ${roadText(road)}` : null,
+      isRoadService && points ? `${tw("map")}: ${mapLink(points)}` : null,
       r.hotel ? `${tw("hotel")}: ${r.hotel}` : null,
       "",
       `${tw("date")}: ${r.startDate || dash}  ${tw("time")}: ${r.time || dash}`,
@@ -1187,8 +1257,12 @@ function BookingFormView({ onRouteUpdate, params, brand, experiences = [] }: Boo
       r.clientPhone ? `${tw("phone")}: ${r.clientPhone}` : null,
       r.notes       ? `${tw("notes")}: ${r.notes}`       : null,
       "",
-      `${tw("total")}: ${r.grandTotal === null ? dash : `${format.number(r.grandTotal)} ${t("currency")}`}`,
-      t(`priceNotes.${r.priceNote}`),
+      `${tw("total")}: ${r.grandTotal === null ? (isRoadService ? tw("priceByTeam") : dash) : `${format.number(r.grandTotal)} ${t("currency")}`}`,
+      caution ? `${tw("caution")}: ${caution}. ${t("caution.hint")}` : null,
+      r.grandTotal === null && isRoadService ? null : priceNote ?? t(`priceNotes.${r.priceNote}`),
+      daysText,
+      lateNote,
+      electricAway ? t("electricAway") : null,
     ];
 
     // Drop empty fields, and the blank line left by a section with nothing in it.
@@ -1200,10 +1274,27 @@ function BookingFormView({ onRouteUpdate, params, brand, experiences = [] }: Boo
 
   /** The first thing a booking can't go without, and the step that has it. */
   const missingField = (): { step: number; key: string } | null => {
+    if (isRoadService && !area) return { step: 0, key: "rideArea" };
     if (service.kind === "trip" && !service.destinationId) return { step: 1, key: "destination" };
+    if (isRoadService && !service.pickup.name.trim()) return { step: 1, key: "pickup" };
+    if (service.kind === "transfer" || hireLeaves) {
+      const to = (service as TransferState | HourlyState).dropoff;
+      if (!to.name.trim()) return { step: 1, key: "destination" };
+    }
+    // A name alone could be two places: only one from the list, unless the team is to work it out.
+    if (isRoadService && !askTeam && (noPrice === "places" || !service.pickup.coords)) return { step: 1, key: "place" };
+    if (wrongArea) return { step: 1, key: "rideArea" };
+    if (noPrice === "airport") return { step: 1, key: "airport" };
     if (!service.date) return { step: 1, key: "date" };
+    if (isRoadService && !service.time) return { step: 1, key: "time" };
+    if (isPast(service)) return { step: 1, key: "past" };
+    if (service.kind === "transfer" && service.returnTrip && service.returnDate &&
+      `${service.returnDate}T${service.returnTime || "24:00"}` <= `${service.date}T${service.time}`) return { step: 1, key: "returnDate" };
+    if (noPrice === "returnDate") return { step: 1, key: "returnDate" };
+    if (noPrice === "road" && roadStatus === "loading") return { step: 1, key: "measuring" };
     if (!customer.name.trim()) return { step: 2, key: "name" };
     if (!PHONE.test(customer.phone.trim())) return { step: 2, key: customer.phone.trim() ? "phoneInvalid" : "phone" };
+    if (isRoadService && !placesConfirmed) return { step: 2, key: "confirmPlaces" };
     return null;
   };
 
@@ -1216,7 +1307,7 @@ function BookingFormView({ onRouteUpdate, params, brand, experiences = [] }: Boo
     if (submitState === "saving") return;
     const missing = missingField();
     if (missing) {
-      setFormError(t(`required.${missing.key}`));
+      setFormError(missing.key);
       if (missing.step !== step) goToStep(missing.step);
       return;
     }
@@ -1230,19 +1321,21 @@ function BookingFormView({ onRouteUpdate, params, brand, experiences = [] }: Boo
     // Rates can change while the page is open: re-check them, and price again if they moved.
     const fresh = await refreshPricing();
     let request = buildBookingRequest();
-    if (fresh.revision !== pricingRevision) {
-      const q = quoteFor(service, vehicle.vehicleId, fresh.config);
+    const ratesMoved = fresh.config !== pricing;
+    if (ratesMoved) {
+      const q = noPrice || teamPrices ? null : quoteFor(service, road, vehicle.vehicleId, fresh.config);
       request = { ...request, grandTotal: q?.total ?? null, tripType: q?.method ?? null, pricingRevision: fresh.revision };
     }
     const saved = await saveBooking(request);
     // The server priced it at the live rates: that total is the one the customer and the team see.
     const priceChanged = saved !== null && saved.total !== null && saved.total !== request.grandTotal;
-    if (saved && saved.total !== null) request = { ...request, grandTotal: saved.total };
+    // A ride it couldn't price (null) is one the team confirms: the message must not promise a total.
+    if (saved && (saved.total !== null || isRoadService)) request = { ...request, grandTotal: saved.total };
     const ref = saved ? bookingRef(saved.id) : null;
     const url = whatsAppHref(contact.whatsapp, formatWhatsAppMessage(request, ref));
 
     setSavedRef(ref);
-    setPriceUpdated(priceChanged || fresh.revision !== pricingRevision ? request.grandTotal : null);
+    setPriceUpdated(priceChanged || ratesMoved ? request.grandTotal : null);
     setSubmitState(saved ? "saved" : "notSaved");
     if (waTab) {
       waTab.location.assign(url);
@@ -1260,20 +1353,37 @@ function BookingFormView({ onRouteUpdate, params, brand, experiences = [] }: Boo
         ? { ...prev, stops: [...prev.stops, { id: nextStopId.current++, ...NO_PLACE }] }
         : prev
     );
-  const removeStop = (id: number) =>
+  const removeStop = (id: number) => {
+    resetChecks();
     setService((prev) => (prev.kind === "transfer" ? { ...prev, stops: prev.stops.filter((s) => s.id !== id) } : prev));
-  const updateStop = (id: number, name: string, coords: Coords) =>
+  };
+  const updateStop = (id: number, name: string, coords: Coords | null) => {
+    resetChecks();
     setService((prev) =>
       prev.kind === "transfer"
         ? { ...prev, stops: prev.stops.map((s) => (s.id === id ? { ...s, name, coords } : s)) }
         : prev
     );
+  };
 
   /* ── Passenger cap from selected vehicle ─────────── */
   const passengerMax = selectedVehicle.maxPassengers;
 
   /* ── Steps: vehicle → route & time → your details ── */
   const stepLabels = [t("steps.vehicle"), t("steps.route"), t("steps.details")];
+  /** Forward only once the steps before are complete: a mistake is shown where it's made. */
+  const tryStep = (next: number) => {
+    const missing = next > step ? missingField() : null;
+    // The road may still be on its way: that isn't the customer's to fix.
+    if (missing && missing.step < next && missing.key !== "measuring") {
+      setFormError(missing.key);
+      if (missing.step !== step) goToStep(missing.step);
+      else if (missing.step === 0) panelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
+    setFormError(null);
+    goToStep(next);
+  };
   const goToStep = (next: number) => {
     setStep(Math.max(0, Math.min(LAST_STEP, next)));
     // The page itself scrolls, so bring the form back into view.
@@ -1286,16 +1396,87 @@ function BookingFormView({ onRouteUpdate, params, brand, experiences = [] }: Boo
       label={t("pickup")}
       icon={MapPin}
       showGPS
+      // A new tab starts with an empty field.
+      key={`pickup-${activeTab}`}
       defaultValue={service.pickup.name}
-      onSelect={(c, n) => { setPickup({ name: n, coords: c }); onRouteUpdate("pickup", c); }}
+      mustChoose={{ chosen: service.pickup.coords !== null }}
+      suggestion={cityServiceOf(service) === "airport" ? AIRPORT_PLACE : undefined}
+      onType={(text) => setPickup({ name: text, coords: null })}
+      onSelect={(c, n) => setPickup({ name: n, coords: c })}
     />
+  );
+
+  /** Where to, with the distance and time under it, so a wrong place shows at once. */
+  const destinationInput = (service.kind === "transfer" || service.kind === "hourly") && (
+    <OSMInput
+      label={t(service.kind === "hourly" ? "hire.where" : "destination")}
+      icon={Navigation}
+      key={`dropoff-${activeTab}`}
+      defaultValue={service.dropoff.name}
+      mustChoose={{ chosen: service.dropoff.coords !== null }}
+      suggestion={cityServiceOf(service) === "airport" ? AIRPORT_PLACE : undefined}
+      onType={(text) => setDropoff({ name: text, coords: null })}
+      onSelect={(c, n) => setDropoff({ name: n, coords: c })}
+    >
+      {road ? (
+        <p className="flex items-center gap-2 text-sm font-bold text-foreground" aria-live="polite">
+          <Navigation className={`w-3.5 h-3.5 ${cx.amber}`} aria-hidden="true" /> {roadText(road)}
+        </p>
+      ) : roadStatus === "loading" ? (
+        <p className="text-sm font-semibold text-foreground/80" aria-live="polite">{t("noPrice.measuring")}</p>
+      ) : null}
+    </OSMInput>
+  );
+
+  // Typed, but not in the list: they can still send it, and the team finds the place.
+  const askTeamBox = unplaced && (
+    <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-border bg-muted/40 p-4 text-sm font-semibold text-foreground">
+      <input type="checkbox" checked={askTeam} onChange={(e) => setAskTeam(e.target.checked)} className="mt-0.5 size-5 shrink-0 accent-primary" />
+      <span>{t("askTeam.label")}<span className="block text-sm font-medium text-foreground/80">{t("askTeam.hint")}</span></span>
+    </label>
+  );
+
+  /** The last look before sending: the places, the distance, the day and the price. */
+  const finalCheck = isRoadService && (
+    <div className="mb-6 rounded-xl border border-primary/40 bg-primary/5 p-4 sm:p-5">
+      <p className="text-sm font-extrabold text-foreground">{t("check.title")}</p>
+      <dl className="mt-3 space-y-2 text-sm">
+        {([
+          ...(area ? [[t("area.label"), t(`area.${area}`)]] : []),
+          [t("pickup"), service.pickup.name],
+          ...(service.kind === "transfer" ? service.stops.filter((s) => s.name.trim()).map((s, i) => [t("stop", { number: i + 1 }), s.name]) : []),
+          ...(service.kind === "transfer" || (service.kind === "hourly" && hireLeaves) ? [[t("destination"), service.dropoff.name]] : []),
+          ...(road ? [[t("check.road"), roadText(road)]] : []),
+          [t("check.car"), [vehicleName(vehicle.vehicleId), tripChoice === "rideMode" ? t(`rideMode.${tripQuote ? (tripQuote.method === "cab" ? "cab" : "private") : rideMode}`) : null].filter(Boolean).join(" · ")],
+          ...(service.kind === "hourly" ? [keepsDays(service) ? [t("days"), String(service.days)] : [t("duration"), t("hours", { count: service.hours })]] : []),
+          [t("check.when"), [service.date && format.dateTime(new Date(`${service.date}T00:00:00`), { dateStyle: "medium" }), service.time].filter(Boolean).join(", ")],
+          ...(service.kind === "transfer" && service.returnTrip
+            ? [[t("returnTrip"), [service.returnDate && format.dateTime(new Date(`${service.returnDate}T00:00:00`), { dateStyle: "medium" }), service.returnTime].filter(Boolean).join(", ")]]
+            : []),
+          [t("totalEstimate"), total === null ? priceMessage : `${format.number(total)} ${t("currency")}`],
+          ...(caution ? [[t("caution.label"), caution]] : []),
+        ] as [string, string][]).map(([term, value], i) => (
+          <div key={i} className="flex items-baseline justify-between gap-4">
+            <dt className="shrink-0 text-sm font-semibold text-foreground/80">{term}</dt>
+            <dd className="text-right font-bold text-foreground [overflow-wrap:anywhere]">{value || "—"}</dd>
+          </div>
+        ))}
+      </dl>
+      {caution && <p className="mt-3 text-sm font-semibold text-foreground">{t("caution.hint")}</p>}
+      {daysText && <p className="mt-3 text-sm font-semibold text-foreground">{daysText}</p>}
+      {lateNote && <p className="mt-3 text-sm font-semibold text-foreground">{lateNote}</p>}
+      <label className="mt-4 flex cursor-pointer items-start gap-3 border-t border-primary/20 pt-4 text-sm font-bold text-foreground">
+        <input type="checkbox" checked={placesConfirmed} onChange={(e) => setPlacesConfirmed(e.target.checked)} className="mt-0.5 size-5 shrink-0 accent-primary" />
+        <span>{t("check.question")}<span className="block font-semibold text-foreground/80">{t("check.yes")}</span></span>
+      </label>
+    </div>
   );
 
   const renderDateTime = (
     value: Schedule,
     onChange: (changes: Partial<Schedule>) => void
   ) => (
-    <div className="grid grid-cols-2 gap-4">
+    <div className="grid grid-cols-1 min-[440px]:grid-cols-2 gap-4">
       {/* Date */}
       <div className="space-y-2">
         <Label className={cx.label}>{t("date")}</Label>
@@ -1303,6 +1484,8 @@ function BookingFormView({ onRouteUpdate, params, brand, experiences = [] }: Boo
           <IconSlot icon={Calendar} />
           <Input
             type="date"
+            min={nowInRwanda().slice(0, 10)}
+            suppressHydrationWarning
             aria-label={t("date")}
             value={value.date}
             onChange={(e) => onChange({ date: e.target.value })}
@@ -1357,7 +1540,7 @@ function BookingFormView({ onRouteUpdate, params, brand, experiences = [] }: Boo
     >
       <div className="flex items-center gap-3">
         <Repeat2 className={`w-4 h-4 ${on ? cx.amber : "text-muted-foreground"}`} aria-hidden="true" />
-        <span className="text-xs font-extrabold uppercase tracking-widest text-muted-foreground">
+        <span className="text-sm font-extrabold text-foreground/80">
           {t("returnTrip")}
         </span>
       </div>
@@ -1381,7 +1564,7 @@ function BookingFormView({ onRouteUpdate, params, brand, experiences = [] }: Boo
       <div className="space-y-2">
         <Stepper label={t("days")} value={days} min={1} max={MAX_DAYS} onChange={onChange} />
         {end && (
-          <p className="text-xs font-semibold text-muted-foreground">
+          <p className="text-sm font-semibold text-foreground/80">
             {t("daysUntil", { date: format.dateTime(new Date(`${end}T00:00:00`), { dateStyle: "medium" }) })}
           </p>
         )}
@@ -1390,8 +1573,157 @@ function BookingFormView({ onRouteUpdate, params, brand, experiences = [] }: Boo
   };
 
   const isHourly = service.kind === "hourly";
+
+  const tabBar = (
+    <TabsList className={`grid w-full h-auto bg-muted/70 p-1 ${tabs.length > 3 ? "grid-cols-2 gap-1 rounded-3xl @lg:grid-cols-4 @lg:rounded-full" : "grid-cols-3 rounded-full"}`}>
+      {tabs.map((tab) => (
+        <TabsTrigger
+          key={tab.id}
+          value={tab.id}
+          className="rounded-full h-12 short:h-9 px-1 whitespace-normal leading-tight text-sm font-extrabold text-foreground/80
+            data-[state=active]:bg-card data-[state=active]:text-primary data-[state=active]:shadow-sm"
+        >
+          {tab.label}
+        </TabsTrigger>
+      ))}
+    </TabsList>
+  );
+
+  /** The City tab: Airport or A to B. */
+  const cityServicePicker = (
+    <div className="grid grid-cols-2 gap-4" role="radiogroup" aria-label={t("serviceGroupLabel")}>
+      {serviceTypes.filter((x) => x.id !== "city_tour").map(({ id, icon }) => {
+        const Ico = getIcon(icon);
+        const isSelected = cityServiceOf(service) === id;
+        return (
+          <button
+            key={id}
+            type="button"
+            role="radio"
+            aria-checked={isSelected}
+            onClick={() => chooseCityService(id as CityServiceId)}
+            className={`flex flex-col items-center justify-center p-4 border rounded-xl transition-all ${
+              isSelected
+                ? "border-primary bg-primary/5 text-primary"
+                : "border-border/80 bg-card text-muted-foreground hover:border-muted-foreground/40 hover:shadow-sm"
+            }`}
+          >
+            <Ico className="w-5 h-5 mb-2" aria-hidden="true" />
+            <span className="text-sm font-extrabold">{serviceTypeLabel(id)}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  /** Driver hire and Self-drive: hours, or days for a self-drive car that leaves Kigali. */
+  const howLong = service.kind === "hourly" && (keepsDays(service) ? renderDays(service.days, service.date, (days) => patch("hourly", { days })) : (
+    <div className="space-y-2">
+      <Label htmlFor="bf-duration" className={cx.label}>{t("duration")}</Label>
+      <Select value={service.hours} onValueChange={(v) => patch("hourly", { hours: v })}>
+        <SelectTrigger id="bf-duration" className="h-14 bg-card border border-border rounded-xl text-sm font-semibold shadow-sm shadow-black/[0.02] hover:border-muted-foreground/40 focus:ring-4 focus:ring-primary/10 focus:border-primary">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent className="rounded-xl border border-border shadow-xl shadow-black/10">
+          {HIRE_HOUR_OPTIONS.map((h) => (
+            <SelectItem key={h} value={String(h)} className="rounded-lg font-medium text-sm">
+              {t("hours", { count: h })}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  ));
+
+  const offeredVehicles = VEHICLES.filter((v) => isOffered(v.id, pricing) && (activeTab !== "self" || v.selfDrive));
+  const cautionLine = caution && (
+    <div className="mt-2 border-t border-border pt-2 text-sm text-foreground">
+      <p className="flex items-baseline justify-between gap-4 font-extrabold"><span>{t("caution.label")}</span><span className="shrink-0">{caution}</span></p>
+      {/* The full page explains it in the last check: its price bar has to stay low on a phone. */}
+      {(short || !isRoadService) && <p className="font-semibold text-foreground/80">{t("caution.hint")}</p>}
+    </div>
+  );
   // A "missing field" note disappears as soon as the field is filled in.
-  const shownError = formError && missingField() ? formError : null;
+  const missingNow = formError ? missingField() : null;
+  const shownError = missingNow && missingNow.step <= step ? t(`required.${missingNow.key}`, { service: serviceTypeLabel("inter_city") }) : null;
+
+  /** The full booking page, with everything chosen here already in it. */
+  const fullPageHref = () => {
+    const q = new URLSearchParams({ tab: activeTab, vehicle: vehicle.vehicleId, passengers: String(vehicle.passengers) });
+    const answered = area ?? placesArea;
+    if (answered) { q.set("area", answered); q.set("step", "route"); }
+    const put = (key: "pickup" | "dropoff", p: Place) => {
+      if (!p.name.trim()) return;
+      q.set(key, p.name);
+      if (p.coords) { q.set(`${key}Lat`, String(p.coords[0])); q.set(`${key}Lon`, String(p.coords[1])); }
+    };
+    put("pickup", service.pickup);
+    if (service.kind === "transfer" || service.kind === "hourly") put("dropoff", service.dropoff);
+    if (service.kind === "transfer") { q.set("serviceType", service.serviceType); q.set("rideMode", rideMode); }
+    if (service.kind === "hourly") { q.set("hours", service.hours); q.set("days", String(service.days)); }
+    if (service.date) q.set("date", service.date);
+    if (service.time) q.set("time", service.time);
+    return `${brand === "movana" ? "/movana/book" : "/iwacu/reserve"}?${q}`;
+  };
+
+  /* ── The home page's short version: the same fields, price and notes, on one card ── */
+  if (short) {
+    return (
+      <Tabs
+        value={activeTab}
+        onValueChange={(v) => switchTab(v as TabId)}
+        data-booking-short
+        className="@container block w-full rounded-2xl border border-border bg-card text-foreground shadow-[0_20px_50px_rgba(0,0,0,0.15)]"
+      >
+        <div className="p-4 pb-0 sm:p-5 sm:pb-0">{tabBar}</div>
+        <div className="space-y-4 p-4 sm:p-5">
+          {areaToggle}
+          {service.kind === "transfer" && cityServicePicker}
+          {pickupInput}
+          {service.kind === "transfer" || hireLeaves ? destinationInput : null}
+          {areaFix}
+          {airportFix}
+          {howLong}
+          <div className="space-y-2">
+            <Label htmlFor="bf-car" className={cx.label}>{t("check.car")}</Label>
+            <Select value={vehicle.vehicleId} onValueChange={chooseVehicle}>
+              <SelectTrigger id="bf-car" className="h-14 w-full data-[size=default]:h-14 bg-card border border-border rounded-xl text-sm font-semibold focus:ring-4 focus:ring-primary/10 focus:border-primary">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent className="rounded-xl border border-border shadow-xl shadow-black/10">
+                {offeredVehicles.map((v) => (
+                  <SelectItem key={v.id} value={v.id} className="rounded-lg font-medium text-sm">
+                    {vehicleName(v.id)} · {t("seats", { count: v.maxPassengers })}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          {tripChoice === "rideMode" && rideModeToggle}
+          {renderDateTime(service, setSchedule)}
+          {isPast(service) && <p role="alert" className="text-sm font-semibold text-destructive">{t("required.past")}</p>}
+        </div>
+        <div className="space-y-3 rounded-b-2xl border-t border-border p-4 sm:p-5" aria-live="polite">
+          <div className="flex items-baseline justify-between gap-4">
+            <span className="text-sm font-extrabold text-foreground/80">{t("totalEstimate")}</span>
+            {total === null
+              ? <span className="text-right text-sm font-bold text-foreground/80">{priceMessage}</span>
+              : <span className="text-2xl font-extrabold tracking-tighter">{format.number(total)} <span className={`text-sm ${cx.amber}`}>{t("currency")}</span></span>}
+          </div>
+          {[priceNote, daysText, lateNote, electricAway ? t("electricAway") : null].map((note, i) => note && (
+            <p key={i} className="text-sm font-semibold text-foreground/80">{note}</p>
+          ))}
+          {cautionLine}
+          <Link
+            href={fullPageHref()}
+            className="flex h-14 w-full items-center justify-center gap-3 rounded-xl bg-primary px-6 text-sm font-extrabold text-white transition-colors hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-primary/30"
+          >
+            {t("continue")} <ArrowRight className="size-4" aria-hidden="true" />
+          </Link>
+        </div>
+      </Tabs>
+    );
+  }
 
   /* ── Render ───────────────────────────────────────── */
   return (
@@ -1421,18 +1753,7 @@ function BookingFormView({ onRouteUpdate, params, brand, experiences = [] }: Boo
         >
           {/* ── Tab bar ── */}
           <div className="px-6 sm:px-10 short:px-6 pt-6 sm:pt-8 short:pt-2 flex-shrink-0">
-            <TabsList className={`grid w-full h-auto bg-muted/70 p-1 ${tabs.length > 3 ? "grid-cols-2 gap-1 rounded-3xl @lg:grid-cols-4 @lg:rounded-full" : "grid-cols-3 rounded-full"}`}>
-              {tabs.map((tab) => (
-                <TabsTrigger
-                  key={tab.id}
-                  value={tab.id}
-                  className="rounded-full h-12 short:h-9 text-xs 2xl:text-xs font-extrabold uppercase tracking-widest text-muted-foreground
-                    data-[state=active]:bg-card data-[state=active]:text-primary data-[state=active]:shadow-sm"
-                >
-                  {tab.label}
-                </TabsTrigger>
-              ))}
-            </TabsList>
+            {tabBar}
           </div>
 
           {requestTab ? (
@@ -1447,7 +1768,7 @@ function BookingFormView({ onRouteUpdate, params, brand, experiences = [] }: Boo
                 <li key={label}>
                   <button
                     type="button"
-                    onClick={() => goToStep(i)}
+                    onClick={() => tryStep(i)}
                     aria-current={i === step ? "step" : undefined}
                     className="w-full text-left rounded-md focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-primary/15"
                   >
@@ -1458,12 +1779,12 @@ function BookingFormView({ onRouteUpdate, params, brand, experiences = [] }: Boo
                       }`}
                     />
                     <span
-                      className={`mt-2 flex items-center gap-1.5 text-xs 2xl:text-xs font-extrabold uppercase tracking-widest ${
-                        i === step ? "text-primary" : "text-muted-foreground"
+                      className={`mt-2 flex items-center gap-1.5 text-sm font-extrabold ${
+                        i === step ? "text-primary" : "text-foreground/80"
                       }`}
                     >
                       <span className="tabular-nums">{i + 1}</span>
-                      <span className="truncate">{label}</span>
+                      <span className="leading-tight">{label}</span>
                     </span>
                   </button>
                 </li>
@@ -1477,11 +1798,12 @@ function BookingFormView({ onRouteUpdate, params, brand, experiences = [] }: Boo
             {/* ══ STEP 1 · VEHICLE ══ */}
             <div hidden={step !== 0}>
               <div className="space-y-8 short:space-y-2">
+                {isRoadService && areaToggle}
                 {/* ══ VEHICLE SELECTOR ══ */}
                 <div className="space-y-3 short:space-y-2">
                   <Label className={cx.label}>{t("fleetLabel")}</Label>
                   <div className="grid grid-cols-2 @xl:grid-cols-3 @4xl:grid-cols-4 short:grid-cols-4 gap-3 short:gap-2" role="radiogroup" aria-label={t("fleetGroupLabel")}>
-                    {VEHICLES.map((v) => {
+                    {offeredVehicles.map((v) => {
                       const isSelected = vehicle.vehicleId === v.id;
                       const label = vehicleLabels[v.id];
                       return (
@@ -1496,8 +1818,8 @@ function BookingFormView({ onRouteUpdate, params, brand, experiences = [] }: Boo
                           }`}
                         >
                           <div className="flex justify-between items-start mb-2">
-                            <span className={`text-xs font-extrabold uppercase tracking-widest ${
-                              isSelected ? cx.amber : "text-muted-foreground"
+                            <span className={`text-sm font-extrabold ${
+                              isSelected ? cx.amber : "text-foreground"
                             }`}>
                               {label?.name ?? v.id}
                             </span>
@@ -1505,18 +1827,18 @@ function BookingFormView({ onRouteUpdate, params, brand, experiences = [] }: Boo
                               <CheckCircle2 className={`w-3.5 h-3.5 ${cx.amber}`} aria-hidden="true" />
                             )}
                           </div>
-                          <div className="flex items-center gap-2 text-xs font-bold text-foreground mb-1">
+                          <div className="flex items-center gap-2 text-sm font-bold text-foreground mb-1">
                             <Users className="w-3 h-3" aria-hidden="true" />
                             {t("seats", { count: v.maxPassengers })}
                           </div>
-                          <p className="text-xs @3xl:text-xs 2xl:text-xs text-muted-foreground font-medium leading-tight">
+                          <p className="text-sm text-foreground/80 font-medium leading-tight">
                             {label?.models}
                           </p>
-                          <p className="text-xs @3xl:text-xs 2xl:text-xs text-muted-foreground font-medium leading-tight">
+                          <p className="text-sm text-foreground/80 font-medium leading-tight">
                             {t("comfort", { level: label?.comfort ?? "" })}
                           </p>
                           {!v.selfDrive && (
-                            <p className={`mt-1.5 short:mt-0.5 text-xs font-extrabold uppercase tracking-widest ${cx.amber}`}>
+                            <p className={`mt-1.5 short:mt-0.5 text-sm font-extrabold ${cx.amber}`}>
                               {t("chauffeurOnlyBadge")}
                             </p>
                           )}
@@ -1550,29 +1872,7 @@ function BookingFormView({ onRouteUpdate, params, brand, experiences = [] }: Boo
                       <>
                         {/* Service type selector: Airport or A to B */}
                         {service.kind === "transfer" && (
-                        <div className="grid grid-cols-2 gap-4" role="radiogroup" aria-label={t("serviceGroupLabel")}>
-                          {serviceTypes.filter((x) => x.id !== "city_tour").map(({ id, label, icon }) => {
-                            const Ico = getIcon(icon);
-                            const isSelected = cityServiceOf(service) === id;
-                            return (
-                              <button
-                                key={id}
-                                type="button"
-                                role="radio"
-                                aria-checked={isSelected}
-                                onClick={() => chooseCityService(id as CityServiceId)}
-                                className={`flex flex-col items-center justify-center p-4 border rounded-xl transition-all ${
-                                  isSelected
-                                    ? "border-primary bg-primary/5 text-primary"
-                                    : "border-border/80 bg-card text-muted-foreground hover:border-muted-foreground/40 hover:shadow-sm"
-                                }`}
-                              >
-                                <Ico className="w-5 h-5 mb-2" aria-hidden="true" />
-                                <span className="text-xs font-extrabold uppercase tracking-widest">{label}</span>
-                              </button>
-                            );
-                          })}
-                        </div>
+                          cityServicePicker
                         )}
 
                         {/* A to B: Cab or Private · Tour: with a driver or self-drive */}
@@ -1611,6 +1911,8 @@ function BookingFormView({ onRouteUpdate, params, brand, experiences = [] }: Boo
                                   <OSMInput
                                     label={t("stop", { number: i + 1 })}
                                     icon={MapPin}
+                                    mustChoose={{ chosen: stop.coords !== null }}
+                                    onType={(text) => updateStop(stop.id, text, null)}
                                     onSelect={(c, n) => updateStop(stop.id, n, c)}
                                   />
                                 </div>
@@ -1626,18 +1928,16 @@ function BookingFormView({ onRouteUpdate, params, brand, experiences = [] }: Boo
                               </div>
                             ))}
 
-                            <OSMInput
-                              label={t("destination")}
-                              icon={Navigation}
-                              defaultValue={service.dropoff.name}
-                              onSelect={(c, n) => { patch("transfer", { dropoff: { name: n, coords: c } }); onRouteUpdate("dropoff", c); }}
-                            />
+                            {destinationInput}
+                            {areaFix}
+                            {airportFix}
+                            {askTeamBox}
 
                             <button
                               type="button"
                               onClick={addStop}
                               className="w-full h-11 rounded-xl border border-dashed border-muted-foreground/40 flex items-center justify-center gap-2
-                                text-xs font-extrabold uppercase tracking-widest text-muted-foreground
+                                text-sm font-extrabold text-foreground/80
                                 hover:border-primary hover:text-primary transition-colors"
                             >
                               <Plus className="w-3.5 h-3.5" aria-hidden="true" /> {t("addStop")}
@@ -1671,27 +1971,20 @@ function BookingFormView({ onRouteUpdate, params, brand, experiences = [] }: Boo
                     )}
                   </div>
 
-                  {/* ══ HOURLY TAB ══ */}
-                  <TabsContent value="hourly" className="space-y-6 mt-0">
+                  {/* ══ DRIVER HIRE and SELF-DRIVE TABS ══ */}
+                  <TabsContent value={activeTab === "self" ? "self" : "hourly"} className="space-y-6 mt-0">
                     {service.kind === "hourly" && (
                       <>
                         {pickupInput}
-                        {driverToggle}
-                        <div className="space-y-2">
-                          <Label htmlFor="bf-duration" className={cx.label}>{t("duration")}</Label>
-                          <Select value={service.hours} onValueChange={(v) => patch("hourly", { hours: v })}>
-                            <SelectTrigger id="bf-duration" className="h-14 bg-card border border-border rounded-xl text-sm font-semibold shadow-sm shadow-black/[0.02] hover:border-muted-foreground/40 focus:ring-4 focus:ring-primary/10 focus:border-primary">
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent className="rounded-xl border border-border shadow-xl shadow-black/10">
-                              {HIRE_HOUR_OPTIONS.map((h) => (
-                                <SelectItem key={h} value={String(h)} className="rounded-lg font-medium text-sm">
-                                  {t("hours", { count: h })}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </div>
+
+                        {hireLeaves ? destinationInput : (
+                          <p className="text-sm font-semibold text-foreground/80">
+                            {t("hire.includedKm", { km: format.number(Math.round(parseInt(service.hours, 10) * pricing.hourly.kmPerHour)) })}
+                          </p>
+                        )}
+                        {areaFix}
+                        {askTeamBox}
+                        {howLong}
                       </>
                     )}
                   </TabsContent>
@@ -1735,19 +2028,18 @@ function BookingFormView({ onRouteUpdate, params, brand, experiences = [] }: Boo
                                     onMouseDown={() => {
                                       setTripSearch(s.title);
                                       patch("trip", { destinationId: s.id });
-                                      onRouteUpdate("dropoff", s.coords);
                                       setShowTripDropdown(false);
                                     }}
                                     className="px-3 py-3 rounded-lg hover:bg-primary/5 cursor-pointer transition-colors"
                                   >
                                     <div className="flex justify-between items-center">
                                       <div>
-                                        <p className="text-xs font-bold uppercase text-foreground">{s.title}</p>
-                                        <p className={`text-xs font-bold ${cx.amber} uppercase`}>{s.region}</p>
+                                        <p className="text-sm font-bold uppercase text-foreground">{s.title}</p>
+                                        <p className={`text-sm font-bold ${cx.amber} uppercase`}>{s.region}</p>
                                       </div>
                                       <div className="text-right">
-                                        <p className="text-xs font-extrabold text-muted-foreground">{t("from")}</p>
-                                        <p className="text-xs font-extrabold text-foreground">
+                                        <p className="text-sm font-extrabold text-foreground/80">{t("from")}</p>
+                                        <p className="text-sm font-extrabold text-foreground">
                                           {format.number(destinationPrice(s.id, vehicle.vehicleId, { withDriver }, pricing) ?? 0)}
                                           <span className={`${cx.amber} ml-1`}>{t("currency")}</span>
                                         </p>
@@ -1768,7 +2060,28 @@ function BookingFormView({ onRouteUpdate, params, brand, experiences = [] }: Boo
 
                 {/* ══ WHEN, AND WHAT EACH SERVICE NEEDS ══ */}
                 <div className="space-y-8">
+                  {suggested && suggestedPrice && (
+                    <div role="status" className="space-y-3 rounded-xl border border-border bg-muted/40 p-4 text-sm font-medium text-foreground">
+                      <p>
+                        <span className="block font-extrabold">{t("suggest.title", { vehicle: vehicleName(suggested.id), price: `${format.number(suggestedPrice)} ${t("currency")}` })}</span>
+                        {t(`suggest.${suggested.why}`)}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => chooseVehicle(suggested.id)}
+                        className="h-11 rounded-xl border border-primary bg-card px-4 font-extrabold text-primary transition-colors hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-primary/15"
+                      >
+                        {t("suggest.choose")}
+                      </button>
+                    </div>
+                  )}
                   {renderDateTime(service, setSchedule)}
+                  {isPast(service) && (
+                    <p role="alert" className="rounded-xl border border-destructive/50 bg-destructive/5 px-4 py-3 text-sm font-semibold text-destructive">{t("required.past")}</p>
+                  )}
+                  {lateNote && !isPast(service) && (
+                    <p role="status" className="rounded-xl border border-secondary bg-secondary/10 px-4 py-3 text-sm font-semibold text-foreground">{lateNote}</p>
+                  )}
 
                   {(service.kind === "tour" || service.kind === "trip") &&
                     renderDays(service.days, service.date, (days) => patch(service.kind, { days }))}
@@ -1801,6 +2114,8 @@ function BookingFormView({ onRouteUpdate, params, brand, experiences = [] }: Boo
                     </div>
                   )}
 
+                  {daysText && <p className="rounded-xl bg-muted/60 px-4 py-3 text-sm font-semibold text-foreground" aria-live="polite">{daysText}</p>}
+
                   {/* Trips: the car brings the customer back at the end */}
                   {service.kind === "trip" &&
                     renderReturnSwitch(service.returnTrip, () => patch("trip", { returnTrip: !service.returnTrip }))}
@@ -1810,6 +2125,7 @@ function BookingFormView({ onRouteUpdate, params, brand, experiences = [] }: Boo
 
             {/* ══ STEP 3 · YOUR DETAILS ══ */}
             <div hidden={step !== 2}>
+              {finalCheck}
               <div className="grid gap-6 @3xl:grid-cols-2 @3xl:gap-10 items-start">
                 <div className="space-y-6">
                   {/* ══ CONTACT ══ */}
@@ -1895,12 +2211,12 @@ function BookingFormView({ onRouteUpdate, params, brand, experiences = [] }: Boo
               {/* Grand total only — the cost make-up is never shown to customers */}
               <div className="flex-1 min-w-0">
                 <div className="flex justify-between items-end gap-4 @xl:flex-col @xl:items-start @xl:gap-0 @2xl:flex-row @2xl:justify-start @2xl:items-baseline @2xl:gap-4">
-                  <span className="text-xs 2xl:text-xs font-extrabold text-muted-foreground uppercase tracking-widest">
+                  <span className="text-sm font-extrabold text-foreground/80">
                     {t("totalEstimate")}
                   </span>
                   {total === null ? (
-                    <span className="text-xs 2xl:text-xs font-bold text-muted-foreground text-right @xl:text-left max-w-[60%] @xl:max-w-none">
-                      {t("chooseDestination")}
+                    <span className="text-sm font-bold text-foreground/80 text-right @xl:text-left max-w-[60%] @xl:max-w-none">
+                      {priceMessage}
                     </span>
                   ) : (
                     <span className="text-2xl @2xl:text-3xl 2xl:text-4xl font-extrabold text-foreground tracking-tighter">
@@ -1909,7 +2225,9 @@ function BookingFormView({ onRouteUpdate, params, brand, experiences = [] }: Boo
                     </span>
                   )}
                 </div>
-                <p className="mt-1 text-xs font-semibold text-muted-foreground text-right @xl:text-left">{priceNote}</p>
+                {priceNote && <p className="mt-1 text-sm font-semibold text-foreground/80 text-right @xl:text-left">{priceNote}</p>}
+                {electricAway && <p className="mt-1 text-sm font-semibold text-foreground/80 text-right @xl:text-left">{t("electricAway")}</p>}
+                {cautionLine}
               </div>
 
               <div className="flex gap-3 @xl:flex-shrink-0">
@@ -1918,7 +2236,7 @@ function BookingFormView({ onRouteUpdate, params, brand, experiences = [] }: Boo
                     type="button"
                     onClick={() => goToStep(step - 1)}
                     className="h-14 short:h-11 px-5 inline-flex items-center justify-center rounded-xl border border-border bg-card
-                      text-foreground font-extrabold uppercase tracking-widest text-xs hover:border-muted-foreground/40 transition-colors
+                      text-foreground font-extrabold text-sm hover:border-muted-foreground/40 transition-colors
                       focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-primary/15"
                   >
                     <ArrowLeft className="mr-2 w-4 h-4" aria-hidden="true" />
@@ -1928,9 +2246,9 @@ function BookingFormView({ onRouteUpdate, params, brand, experiences = [] }: Boo
                 {step < LAST_STEP ? (
                   <button
                     type="button"
-                    onClick={() => goToStep(step + 1)}
+                    onClick={() => tryStep(step + 1)}
                     className="flex-1 @xl:flex-none @2xl:min-w-[220px] h-14 short:h-11 px-6 inline-flex items-center justify-center rounded-xl
-                      bg-primary hover:bg-primary-hover text-white font-extrabold uppercase tracking-widest text-xs
+                      bg-primary hover:bg-primary-hover text-white font-extrabold text-sm
                       shadow-lg shadow-black/10 transition-colors duration-300
                       focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-primary/30"
                   >
@@ -1941,8 +2259,8 @@ function BookingFormView({ onRouteUpdate, params, brand, experiences = [] }: Boo
                   <Button
                     onClick={handleWhatsApp}
                     disabled={submitState === "saving"}
-                    className="flex-1 @xl:flex-none @2xl:min-w-[260px] h-14 short:h-11 bg-foreground hover:bg-primary text-white font-extrabold
-                      uppercase tracking-widest text-xs rounded-xl shadow-lg shadow-black/10 transition-colors duration-300
+                    className="flex-1 min-w-0 whitespace-normal leading-tight px-4 @xl:flex-none @2xl:min-w-[260px] h-14 short:h-11 bg-foreground hover:bg-primary text-white font-extrabold
+                      text-sm rounded-xl shadow-lg shadow-black/10 transition-colors duration-300
                       focus-visible:ring-4 focus-visible:ring-primary/30 focus-visible:ring-offset-0"
                   >
                     {submitState === "saving" ? t("submitting") : t("submit")}
@@ -1955,7 +2273,7 @@ function BookingFormView({ onRouteUpdate, params, brand, experiences = [] }: Boo
             </div>
 
             {/* What's missing, or how the last send went */}
-            <div aria-live="polite" className="empty:hidden mt-3 text-xs font-semibold">
+            <div aria-live="polite" className="empty:hidden mt-3 text-sm font-semibold">
               {shownError ? (
                 <p className="text-destructive">{shownError}</p>
               ) : submitState === "saved" && savedRef ? (

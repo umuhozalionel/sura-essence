@@ -3,7 +3,7 @@
  * Run with `npm test`. Everything uses the default rates, so a change to DEFAULT_TRIP_RATES
  * or DEFAULT_PRICING shows up here.
  */
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { DEFAULT_PRICING, quote, trips } from "./pricing";
 import {
   DEFAULT_TRIP_RATES, TRIP_LEAD_HOURS, activeActivities, fromPrice, activityBlock, activityRwf, carPrice, pickupTimes, vehiclesFor, dayPlan, earliestTripDate, noGuests, quoteTrip, readTripSelection,
@@ -16,6 +16,10 @@ const usd = (n: number) => usdInRwf(n, rates, DEFAULT_PRICING);
 
 /** 6 November 2026, 18:44 in Kigali. */
 const NOW = new Date("2026-11-06T16:44:00Z");
+
+// "From" prices are for today, and cars cost more in the holiday season: keep today outside it.
+beforeAll(() => void vi.useFakeTimers({ toFake: ["Date"], now: NOW }));
+afterAll(() => void vi.useRealTimers());
 
 const guests = (patch: Partial<TripGuests>): TripGuests => ({ ...noGuests(), ...patch });
 const twoInternational = guests({ international: { adults: 2, children: 0 } });
@@ -475,12 +479,13 @@ describe("Nyungwe", () => {
 });
 
 describe("Movana round trips", () => {
-  it("charge the outside-Kigali fee only on self-drive: with a driver, one way costs the same as the round trip", () => {
+  // One way with a driver follows the out-of-town rule (lib/movana-pricing.test.ts): only the hours it takes.
+  it("charge the outside-Kigali fee only on self-drive, and one way never costs more than the round trip", () => {
     const round = quote(trips.destination("akagera", { returnTrip: true })!, "suv");
     const oneWay = quote(trips.destination("akagera")!, "suv");
     expect(round.breakdown.locationSurcharge).toBe(0);
     expect(oneWay.breakdown.locationSurcharge).toBe(0);
-    expect(oneWay.total).toBe(round.total);
+    expect(oneWay.total).toBeLessThan(round.total);
     const selfDrive = quote(trips.destination("akagera", { returnTrip: true, withDriver: false })!, "suv");
     expect(selfDrive.breakdown.locationSurcharge).toBe(50_000);
   });
@@ -593,7 +598,7 @@ describe("Bigogwe", () => {
     const { breakdown } = quote({ kind: "long", zone: "outside", distanceKm: 270, days: 1, oneWay: false, withDriver: true }, "sedan", DEFAULT_PRICING);
     expect(breakdown.serviceFee).toBe(DEFAULT_PRICING.serviceFeePerDay.outside);
     const step = Math.max(1, DEFAULT_PRICING.roundTotalTo);
-    const expected = Math.ceil((breakdown.carBase + breakdown.serviceFee + breakdown.fuelCost + breakdown.profit) / step - 1e-9) * step;
+    const expected = Math.ceil((breakdown.carBase + breakdown.serviceFee + breakdown.fuelCost + (breakdown.serviceFee + breakdown.fuelCost) * DEFAULT_PRICING.profitMargin) / step - 1e-9) * step;
     expect(carPrice("sedan", rates, DEFAULT_PRICING, "bigogwe")).toBe(expected);
   });
 

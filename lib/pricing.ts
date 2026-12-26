@@ -6,9 +6,10 @@
  * take the numbers as a PricingConfig, so the same maths can run on another
  * set of rates. The translation files only hold words.
  *
- * A trip is priced one of four ways:
+ * A trip is priced one of five ways:
  *
- *   1. Airport transfer    Flat rate per class. Driver included, no fuel or daily maths.
+ *   1. Airport transfer    Flat rate per class, in and around Kigali. Driver included, no fuel
+ *                          or daily maths. Further away it's priced as way 5.
  *
  *   2. City ride · Cab     Ride-hailing fare: base (covers the first 2 km) + per km after.
  *                          Driver included. No daily fees, no profit margin.
@@ -35,6 +36,27 @@
  *                          so fuel is charged for twice the distance.
  *                          One way, self-drive: fuel for the distance once, plus a flat
  *                          VEHICLE_RECOVERY_FEE to collect the car.
+ *
+ *   5. Out of town         Any ride that leaves Kigali (further than outOfTown.cityKm, or starting
+ *      (Lionel,            or ending outside it). The car starts and ends in Kigali, so every km it
+ *       26 Dec 2026)       drives and every hour the driver is away counts:
+ *                            hours   car km ÷ roadKmPerHour + extraHours, rounded up
+ *                            days    hours ÷ hoursInRateDay, one day at most; past maxHoursPerDay
+ *                                    hours, whole days
+ *                            total   (car base + outside service fee) × days + fuel for the car km
+ *                                    + 15 % of (fuel + service fee), outOfTown.profitMargin
+ *                          A Cab goes up to outOfTown.taxiMaxKm, and each km after cityKm counts
+ *                          twice (the empty drive back). Further than that it's a Private ride.
+ *                          One-way prices of the destinations below use this rule too.
+ *                          Late departure, in the holiday season only, and not when Admin marked
+ *                          one of our own cars as free that day (see CarDays): a trip out of Kigali,
+ *                          its ride back, or an hourly hire, that ends after outOfTown.backByHour
+ *                          pays the car base for one more day (only the car). Never a Cab, an airport
+ *                          transfer or a ride inside Kigali. See lateBy().
+ *
+ * Holiday season (Lionel, 26 Dec 2026): for travel from 5 December to 5 January, every year, the
+ * car base above counts `holiday.carTimes` times (2). Only the car: not fuel, the driver, or flat
+ * fares (airport, Cab). It goes by the travel date. See holidayPricing().
  *
  * Every grand total is rounded UP to the nearest ROUND_TOTAL_TO_RWF.
  * Customers only ever see the grand total. All amounts are Rwandan francs (RWF).
@@ -64,7 +86,7 @@ export type PricingConfig = {
   fuelPricePerLitre: { petrol: number; diesel: number };
   /** Fuel economy by body type, km per litre. */
   kmPerLitre: Record<BodyType, number>;
-  /** Markup on running costs only: profit = (fuel cost + service fee) × profitMargin. */
+  /** Markup on running costs only: profit = (fuel cost + service fee) × profitMargin. Trips outside Kigali: outOfTown.profitMargin. */
   profitMargin: number;
   /** Driver service fee per day. Charged only when the trip is with a driver. */
   serviceFeePerDay: Record<Zone, number>;
@@ -82,10 +104,54 @@ export type PricingConfig = {
     /** Hourly hire has no fixed route: assume this many km of driving per hour (for fuel). */
     kmPerHour: number;
   };
+  /** Rides that leave Kigali: see way 5 above. */
+  outOfTown: {
+    /** Rides up to this many km, between places this close to central Kigali, are city rides. */
+    cityKm: number;
+    /** The furthest a Cab goes, km one way. */
+    taxiMaxKm: number;
+    /** Real driving speed on Rwanda's roads. */
+    roadKmPerHour: number;
+    /** Hours added for the pickup, waiting and rest. */
+    extraHours: number;
+    /** Rented cars go back to their owner by this hour (23 = 23:00): a long trip that ends later counts a second day of the car. */
+    backByHour: number;
+    /** Closer than this, km one way, an electric car is suggested; further, on hilly roads, a hybrid SUV. */
+    electricMaxKm: number;
+    /** The markup for every trip outside Kigali, in place of profitMargin (Lionel, 26 Dec 2026: 15 %). */
+    profitMargin: number;
+  };
+  /** The season when cars cost more, every year. Both days count, and it may run over New Year. */
+  holiday: {
+    /** 1 = the season switches on by itself every year, 0 = never. */
+    on: number;
+    /** The car base price is multiplied by this. */
+    carTimes: number;
+    fromMonth: number;
+    fromDay: number;
+    toMonth: number;
+    toDay: number;
+  };
   /** Ride-hailing fares: `base` covers the first `includedKm`, then `perKm` for every km after. */
   cabFares: Record<CabBand, CabFare>;
   vehicleRates: Record<VehicleId, VehicleRates>;
+  /** Days without a free car of our own (Admin → Fleet & rates). Joined to the rates when they're read, never stored with them. */
+  carDays?: CarDays;
 };
+
+type DayCars = Partial<Record<string, VehicleId[]>>;
+/**
+ * What Admin marked, per day and class:
+ *   taken   none of our own is free: a Movana ride costs `extra` more, once per booking
+ *   ours    one of our own is free: it can come back at any hour (see lateDeparture in booking-request.ts)
+ *   neither nobody marked it: no extra, but it may have to be rented, so it goes back like a rented one
+ */
+export type CarDays = { extra: number; taken: DayCars; ours?: DayCars };
+export type CarDayState = "ours" | "taken" | "unmarked";
+export const carDayState = (vehicleId: string, date: string, days: CarDays | undefined): CarDayState =>
+  days?.taken[date]?.includes(vehicleId as VehicleId) ? "taken" : days?.ours?.[date]?.includes(vehicleId as VehicleId) ? "ours" : "unmarked";
+/** Lionel, 26 Dec 2026. Admin can change it. */
+export const DEFAULT_NO_CAR_EXTRA = 15_000;
 
 function deepFreeze<T>(value: T): T {
   if (value && typeof value === "object") {
@@ -103,12 +169,15 @@ export const DEFAULT_PRICING: PricingConfig = deepFreeze({
    * says which fuel it runs on (VEHICLES → fuel), and its quotes use that price.
    */
   fuelPricePerLitre: { petrol: 2938, diesel: 2927 },
-  kmPerLitre: { sedan: 10, van: 10, suv: 7, bus: 7 },
+  // hybrid: counted like a petrol SUV until its real figure is entered in Admin.
+  kmPerLitre: { sedan: 10, van: 10, suv: 7, bus: 7, hybrid: 7 },
   profitMargin: 0.3,
   serviceFeePerDay: { kigali: 30_000, outside: 50_000 },
   vehicleRecoveryFee: 50_000,
   roundTotalTo: 100,
   hourly: { hoursInRateDay: 8, minBilledHours: 3, maxHoursPerDay: 12, kmPerHour: 15 },
+  outOfTown: { cityKm: 25, taxiMaxKm: 40, roadKmPerHour: 45, extraHours: 2, backByHour: 23, electricMaxKm: 100, profitMargin: 0.15 },
+  holiday: { on: 1, carTimes: 2, fromMonth: 12, fromDay: 5, toMonth: 1, toDay: 5 },
   cabFares: {
     standard:  { base: 5_000,  includedKm: 2, perKm: 1_000 },
     executive: { base: 10_000, includedKm: 2, perKm: 1_500 },
@@ -123,6 +192,8 @@ export const DEFAULT_PRICING: PricingConfig = deepFreeze({
     bus:            { basePrice: 450_000, airportRate: 100_000, outsideSurcharge: 0 },
     electric_sedan: { basePrice: 100_000, airportRate: 35_000,  outsideSurcharge: 50_000 },
     electric_suv:   { basePrice: 150_000, airportRate: 35_000,  outsideSurcharge: 50_000 },
+    // No price yet: customers don't see it until one is entered in Admin (isOffered).
+    hybrid_suv:     { basePrice: 0,       airportRate: 0,       outsideSurcharge: 0 },
   },
 });
 
@@ -146,7 +217,7 @@ export const HIRE_HOUR_OPTIONS = [3, 4, 5, 6, 8, 10, 12] as const;
 /* ─── Vehicle classes ───────────────────────────────────────────────── */
 
 export type Zone = "kigali" | "outside";
-export type BodyType = "sedan" | "suv" | "van" | "bus";
+export type BodyType = "sedan" | "suv" | "van" | "bus" | "hybrid";
 
 /** What a vehicle class runs on. Electric classes have no fuel cost. */
 export type FuelType = "petrol" | "diesel" | "electric";
@@ -165,7 +236,8 @@ export type VehicleId =
   | "van"
   | "bus"
   | "electric_sedan"
-  | "electric_suv";
+  | "electric_suv"
+  | "hybrid_suv";
 
 /** What a vehicle class is. What it costs comes from PricingConfig.vehicleRates. */
 type VehicleClass = {
@@ -195,6 +267,7 @@ const VEHICLE_CLASSES: readonly VehicleClass[] = [
   { id: "bus",            body: "bus",   fuel: "diesel",   cab: null,        selfDrive: false, maxPassengers: 40, icon: "bus" },      // Coach
   { id: "electric_sedan", body: "sedan", fuel: "electric", cab: "executive", selfDrive: true,  maxPassengers: 4,  icon: "zap" },
   { id: "electric_suv",   body: "suv",   fuel: "electric", cab: "executive", selfDrive: true,  maxPassengers: 4,  icon: "zap" },
+  { id: "hybrid_suv",     body: "hybrid", fuel: "petrol",  cab: "executive", selfDrive: true,  maxPassengers: 4,  icon: "activity" }, // hidden until priced
 ];
 
 const withRates = (cfg: PricingConfig) => (c: VehicleClass): Vehicle => ({ ...c, ...cfg.vehicleRates[c.id] });
@@ -208,6 +281,12 @@ export const DEFAULT_VEHICLE: VehicleId = "sedan";
 export function getVehicle(id: string, cfg: PricingConfig = DEFAULT_PRICING): Vehicle {
   if (cfg === DEFAULT_PRICING) return VEHICLES.find((v) => v.id === id) ?? VEHICLES[0];
   return withRates(cfg)(VEHICLE_CLASSES.find((c) => c.id === id) ?? VEHICLE_CLASSES[0]);
+}
+
+/** Can customers book this class? Not while its day price or airport price is still 0. */
+export function isOffered(id: string, cfg: PricingConfig = DEFAULT_PRICING): boolean {
+  const rates = (cfg.vehicleRates as Partial<Record<string, VehicleRates>>)[id];
+  return rates !== undefined && rates.basePrice > 0 && rates.airportRate > 0;
 }
 
 /** Can this class be booked without a driver? (Premium SUV, Luxury SUV and Coach can't.) */
@@ -236,7 +315,7 @@ export type Destination = {
 /**
  * Fixed distance matrix: one-way road km from Kigali. Fuel for these trips is
  * calculated from these numbers, so keep them accurate. Names live in
- * messages/*.json (BookingForm.sites, Hero.sites, Transfers.routes.items).
+ * messages/*.json (BookingForm.sites, Transfers.routes.items).
  */
 export const DESTINATIONS: readonly Destination[] = [
   { id: "kigali",    km: 50,  zone: "kigali",  loop: true, coords: [-1.9441, 30.0619] }, // full-day city tour
@@ -248,7 +327,7 @@ export const DESTINATIONS: readonly Destination[] = [
   { id: "huye",      km: 130, zone: "outside", coords: [-2.6000, 29.7333] },
   { id: "karongi",   km: 140, zone: "outside", coords: [-2.1583, 29.3400] },
   { id: "gishwati",  km: 150, zone: "outside", coords: [-1.8333, 29.3833] },
-  { id: "rubavu",    km: 155, zone: "outside", coords: [-1.6853, 29.4101] },
+  { id: "rubavu",    km: 155, zone: "outside", coords: [-1.6935, 29.2599] },
   { id: "nyungwe",   km: 225, zone: "outside", coords: [-2.4639, 29.2031] },
   { id: "rusizi",    km: 250, zone: "outside", coords: [-2.4847, 28.9075] },
 ];
@@ -263,7 +342,7 @@ export const TRANSFER_ROUTE_IDS = ["musanze", "akagera", "huye", "rubavu", "rusi
 /** Destinations offered in the hero's quick estimate. */
 export const HERO_DESTINATION_IDS = ["volcanoes", "akagera", "nyungwe", "rubavu", "huye"] as const;
 
-/** A typical Kigali A-to-B ride, used until the customer picks both addresses. */
+/** A typical Kigali A-to-B ride, for examples. A booking is never priced on it. */
 export const CITY_RIDE_DEFAULT_KM = 10;
 /** Straight-line distance × this ≈ road distance (Kigali's roads wind round the hills). */
 export const ROAD_DISTANCE_FACTOR = 1.4;
@@ -297,6 +376,32 @@ export function serviceDays(date?: string, returnDate?: string, returnTrip?: boo
   return Math.round((end - start) / 86_400_000) + 1;
 }
 
+/* ─── Holiday season ────────────────────────────────────────────────── */
+
+/** Today's date in Rwanda (UTC+2 all year), YYYY-MM-DD. */
+export const todayInRwanda = () => new Date(Date.now() + 2 * 3_600_000).toISOString().slice(0, 10);
+
+/** Is this day (YYYY-MM-DD) in the season when cars cost more? */
+export function inHoliday(date: string, cfg: PricingConfig = DEFAULT_PRICING): boolean {
+  const h = cfg.holiday;
+  if (!h.on || h.carTimes === 1 || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
+  const day = Number(date.slice(5, 7)) * 100 + Number(date.slice(8, 10));
+  const from = h.fromMonth * 100 + h.fromDay;
+  const to = h.toMonth * 100 + h.toDay;
+  return from <= to ? day >= from && day <= to : day >= from || day <= to;
+}
+
+/** The rates for a car used on these days: each day in the season counts its car base `carTimes` times. */
+export function holidayPricing(dates: readonly string[], cfg: PricingConfig = DEFAULT_PRICING): PricingConfig {
+  const days = dates.filter((d) => inHoliday(d, cfg)).length;
+  if (days === 0) return cfg;
+  const times = 1 + (cfg.holiday.carTimes - 1) * (days / dates.length);
+  const vehicleRates = Object.fromEntries(
+    Object.entries(cfg.vehicleRates).map(([id, r]) => [id, { ...r, basePrice: r.basePrice * times }]),
+  ) as PricingConfig["vehicleRates"];
+  return { ...cfg, vehicleRates };
+}
+
 /* ─── Trips: what gets priced ───────────────────────────────────────── */
 
 export type CityRideMode = "cab" | "private";
@@ -305,12 +410,23 @@ export const CITY_RIDE_MODES: readonly CityRideMode[] = ["cab", "private"];
 export type Trip =
   /** Airport transfer. legs: 1 = one way, 2 = there and back. */
   | { kind: "airport"; legs: 1 | 2 }
+  /**
+   * A ride that leaves Kigali. carKm is everything the car drives, from Kigali and back;
+   * days: whole days the car is kept (0 = only the hours it needs); minHours: hours booked, at least.
+   */
+  | {
+      kind: "outOfTown"; mode: CityRideMode; distanceKm: number; carKm: number; legs: 1 | 2;
+      days: number; minHours: number; hire: boolean;
+      /** It leaves too late to be back the same day (lateDeparture), or its ride back does (lateReturn). */
+      late?: boolean;
+      lateBack?: boolean;
+    }
   /** Kigali A-to-B ride, as a Cab or a Private ride. distanceKm is one leg. */
   | { kind: "cityRide"; mode: CityRideMode; distanceKm: number; legs: 1 | 2 }
   /** The car by the hour, in Kigali. */
-  | { kind: "hourly"; hours: number; withDriver: boolean }
+  | { kind: "hourly"; hours: number; withDriver: boolean; late?: boolean }
   /** Inter-city trip or full-day tour. distanceKm is what the customer travels. */
-  | { kind: "long"; zone: Zone; distanceKm: number; days: number; oneWay: boolean; withDriver: boolean };
+  | { kind: "long"; zone: Zone; distanceKm: number; days: number; oneWay: boolean; withDriver: boolean; late?: boolean };
 
 type ReturnOption = { returnTrip?: boolean };
 type DriverOption = { withDriver?: boolean };
@@ -341,6 +457,10 @@ export const trips = {
       // A tour ends where it started: one loop a day, and never "one way".
       return { kind: "long", zone: d.zone, distanceKm: d.km * n, days: n, oneWay: false, withDriver };
     }
+    // One way with a driver: the same rule as a ride there on the booking form.
+    if (withDriver && !returnTrip && n === 1 && d.zone === "outside") {
+      return { kind: "outOfTown", mode: "private", distanceKm: d.km, carKm: d.km * 2, legs: 1, days: 0, minHours: 0, hire: false };
+    }
     return {
       kind: "long",
       zone: d.zone,
@@ -370,6 +490,14 @@ export type Quote = {
   days: number | null;
   /** Hours billed, for Private rides and hourly hire. */
   hours: number | null;
+  /** A second day of the car is in the price, because the trip leaves late. */
+  lateDay?: boolean;
+  /** One more day of the car is in the price, because the ride back ends late. */
+  lateBack?: boolean;
+  /** There and back on different days, priced as two separate rides: the car goes home in between. */
+  twoRides?: boolean;
+  /** In the total: none of our own cars of this class is free on the travel dates (withCarDays). */
+  noCarExtra?: number;
   /** Internal breakdown for staff and testing. Never show it to customers. */
   breakdown: {
     /** Airport flat rate or cab fare. */
@@ -410,6 +538,20 @@ function withTotal(q: Omit<Quote, "total">, cfg: PricingConfig): Quote {
   return { ...q, total: roundUpTotal(raw, cfg) };
 }
 
+/** None of our own cars of this class is free on one of these days, so the car is surely rented. */
+export const isRented = (vehicleId: string, dates: readonly string[], cfg: PricingConfig = DEFAULT_PRICING): boolean =>
+  dates.some((d) => carDayState(vehicleId, d, cfg.carDays) === "taken");
+
+/** The extra for a class on these days: once, if none of our own is free on any of them. 0: there is one. */
+export const noCarExtra = (vehicleId: string, dates: readonly string[], cfg: PricingConfig = DEFAULT_PRICING): number =>
+  isRented(vehicleId, dates, cfg) ? cfg.carDays!.extra : 0;
+
+/** A quote with that extra in its total. Never on a Cab (Lionel, 26 Dec 2026). It's a flat amount: the holiday season doesn't double it. */
+export function withCarDays(q: Quote, vehicleId: string, dates: readonly string[], cfg: PricingConfig = DEFAULT_PRICING): Quote {
+  const extra = q.method === "cab" ? 0 : noCarExtra(vehicleId, dates, cfg);
+  return extra ? { ...q, total: roundUpTotal(q.total + extra, cfg), noCarExtra: extra } : q;
+}
+
 /** Hours actually billed: at least the minimum (3), at most the daily maximum (12). */
 export function billedHours(hours: number, cfg: PricingConfig = DEFAULT_PRICING): number {
   const { minBilledHours, maxHoursPerDay } = cfg.hourly;
@@ -431,9 +573,10 @@ function fractionalQuote(
   withDriver: boolean,
   legs: number,
   cfg: PricingConfig,
+  late = false,
 ): Quote {
   const fraction = dayFraction(hours, cfg) * legs;
-  const carBase = vehicle.basePrice * fraction;
+  const carBase = vehicle.basePrice * (fraction + (late ? 1 : 0));
   const serviceFee = withDriver ? cfg.serviceFeePerDay.kigali * fraction : 0;
   const fuelCost = fuelCostFor(distanceKm * legs, vehicle, cfg);
   const profit = (fuelCost + serviceFee) * cfg.profitMargin;
@@ -442,10 +585,86 @@ function fractionalQuote(
     zone: "kigali",
     withDriver,
     distanceKm: distanceKm * legs,
-    days: fraction,
+    days: fraction + (late ? 1 : 0),
     hours: billedHours(hours, cfg) * legs,
+    ...(late && { lateDay: true }),
     breakdown: { ...NO_COSTS, carBase, serviceFee, fuelCost, profit },
   }, cfg);
+}
+
+/**
+ * How fast the road really goes, on average: Batsinda to Rutsiro takes about 3 h 13 for 123 km. For the time customers
+ * see and for when a car is back (Lionel, 26 Dec 2026). Prices keep counting hours at outOfTown.roadKmPerHour.
+ */
+export const REAL_KM_PER_HOUR = 38;
+
+/** A self-drive car is handed over against this refundable caution. The team collects it: it's never in a price. */
+export const SELF_DRIVE_CAUTION_RWF = 100_000;
+
+/** Hours the driver is away for `carKm` of driving out of town. */
+export function hoursAway(carKm: number, cfg: PricingConfig = DEFAULT_PRICING): number {
+  const { roadKmPerHour, extraHours } = cfg.outOfTown;
+  return Math.max(cfg.hourly.minBilledHours, Math.ceil(carKm / roadKmPerHour + extraHours - 1e-9));
+}
+
+/** "13:30" as hours (13.5), or null. */
+export const clockHours = (time: string | undefined): number | null => {
+  const at = /^(\d{1,2}):(\d{2})/.exec(time ?? "");
+  return at ? Number(at[1]) + Number(at[2]) / 60 : null;
+};
+
+/**
+ * Does something starting at `time` ("13:00") and lasting `hours` end after a rented car has to be back
+ * (outOfTown.backByHour)? leaveBy: the latest start that doesn't, on the half hour ("12:30"), or null when
+ * that isn't after `notBefore`. null: it's in time, or has no time yet.
+ */
+export function lateBy(time: string | undefined, hours: number, cfg: PricingConfig = DEFAULT_PRICING, notBefore = 0): { leaveBy: string | null } | null {
+  const at = clockHours(time);
+  const latest = cfg.outOfTown.backByHour - hours;
+  if (at === null || at <= latest + 1e-9) return null;
+  const half = Math.floor(latest * 2 + 1e-9);
+  return { leaveBy: half / 2 < notBefore ? null : `${String(Math.floor(half / 2)).padStart(2, "0")}:${half % 2 ? "30" : "00"}` };
+}
+
+/** Does a Cab go there? Half the car's km is how far away the trip takes it. */
+export const cabReaches = (carKm: number, cfg: PricingConfig = DEFAULT_PRICING) => carKm / 2 <= cfg.outOfTown.taxiMaxKm;
+
+function outOfTownQuote(trip: Extract<Trip, { kind: "outOfTown" }>, vehicle: Vehicle, cfg: PricingConfig): Quote {
+  const carKm = Math.max(0, trip.carKm);
+  const distanceKm = trip.distanceKm * trip.legs;
+
+  if (trip.mode === "cab" && vehicle.cab && cabReaches(carKm, cfg)) {
+    const f = cfg.cabFares[vehicle.cab];
+    const km = carKm / 2;
+    const beyond = Math.max(0, km - cfg.outOfTown.cityKm);
+    const perRide = f.base + (Math.max(0, km - beyond - f.includedKm) + beyond * 2) * f.perKm;
+    return withTotal({
+      method: "cab", zone: "outside", withDriver: true, distanceKm, days: null, hours: null,
+      breakdown: { ...NO_COSTS, fare: perRide * trip.legs },
+    }, cfg);
+  }
+
+  const { hoursInRateDay, maxHoursPerDay } = cfg.hourly;
+  const hours = Math.max(hoursAway(carKm, cfg), trip.minHours);
+  const needed = hours > maxHoursPerDay ? Math.ceil(hours / maxHoursPerDay) : Math.min(1, hours / hoursInRateDay);
+  // `late`: one more day of the car itself; the driver and the fuel stay the same.
+  const price = (days: number, times: number, late = false, lateBack = false) => {
+    const more = (late ? 1 : 0) + (lateBack ? 1 : 0);
+    const serviceFee = cfg.serviceFeePerDay.outside * days * times;
+    const fuelCost = fuelCostFor(carKm * times, vehicle, cfg);
+    return withTotal({
+      method: trip.hire ? "hourly" : "long", zone: "outside", withDriver: true, distanceKm, days: days * times + more, hours: hours * times,
+      ...(late && { lateDay: true }),
+      ...(lateBack && { lateBack: true }),
+      breakdown: { ...NO_COSTS, carBase: vehicle.basePrice * (days * times + more), serviceFee, fuelCost, profit: (fuelCost + serviceFee) * cfg.outOfTown.profitMargin },
+    }, cfg);
+  };
+  if (trip.legs === 1) return price(Math.max(needed, trip.days), 1, trip.late);
+  // There and back: the car waits (whole days), or, when it isn't the same day, makes two separate trips if that's cheaper.
+  const waits = price(Math.max(1, needed, trip.days), 1, trip.late && trip.days <= 1, trip.lateBack);
+  if (trip.days === 1) return waits;
+  const twice = price(needed, 2, trip.late, trip.lateBack);
+  return trip.days > 1 && waits.total < twice.total ? waits : { ...twice, twoRides: true };
 }
 
 /** The price of `trip` in `vehicleId`, at the rates in `cfg` (today's rates unless given). */
@@ -486,11 +705,15 @@ export function quote(trip: Trip, vehicleId: string, cfg: PricingConfig = DEFAUL
       return fractionalQuote("private", vehicle, hours, km, true, trip.legs, cfg);
     }
 
+    /* 5. Out of town: the car's whole drive, from Kigali and back. */
+    case "outOfTown":
+      return outOfTownQuote(trip, vehicle, cfg);
+
     /* 3. Hourly hire: fractional day; fuel for cfg.hourly.kmPerHour km per billed hour. */
     case "hourly": {
       const withDriver = trip.withDriver || !vehicle.selfDrive;
       const km = billedHours(trip.hours, cfg) * cfg.hourly.kmPerHour;
-      return fractionalQuote("hourly", vehicle, trip.hours, km, withDriver, 1, cfg);
+      return fractionalQuote("hourly", vehicle, trip.hours, km, withDriver, 1, cfg, trip.late);
     }
 
     /* 4. Long trip: inter-city or full day. */
@@ -500,7 +723,8 @@ export function quote(trip: Trip, vehicleId: string, cfg: PricingConfig = DEFAUL
       const outside = trip.zone === "outside";
       const km = Math.max(0, trip.distanceKm);
 
-      const carBase = vehicle.basePrice * days;
+      const carDays = days + (trip.late ? 1 : 0);
+      const carBase = vehicle.basePrice * carDays;
       // Self-drive only: with a driver, the driver's daily fee already pays for the car being out
       // of Kigali, so charging both would count the car twice, one way or round.
       const locationSurcharge = outside && !withDriver ? vehicle.outsideSurcharge : 0;
@@ -508,7 +732,7 @@ export function quote(trip: Trip, vehicleId: string, cfg: PricingConfig = DEFAUL
       // One way with a driver: the driver brings the car back empty — the client pays that fuel too.
       const fuelKm = trip.oneWay && withDriver && outside ? km * 2 : km;
       const fuelCost = fuelCostFor(fuelKm, vehicle, cfg);
-      const profit = (fuelCost + serviceFee) * cfg.profitMargin;
+      const profit = (fuelCost + serviceFee) * (outside ? cfg.outOfTown.profitMargin : cfg.profitMargin);
       // One way, self-drive: no doubled fuel; a flat fee to collect the car instead.
       const recoveryFee = trip.oneWay && !withDriver ? cfg.vehicleRecoveryFee : 0;
 
@@ -517,8 +741,9 @@ export function quote(trip: Trip, vehicleId: string, cfg: PricingConfig = DEFAUL
         zone: trip.zone,
         withDriver,
         distanceKm: km,
-        days,
+        days: carDays,
         hours: null,
+        ...(trip.late && { lateDay: true }),
         breakdown: { ...NO_COSTS, carBase, locationSurcharge, serviceFee, fuelCost, profit, recoveryFee },
       }, cfg);
     }
@@ -560,7 +785,7 @@ export function landingCardPrice(cardId: string, cfg: PricingConfig = DEFAULT_PR
 
 /**
  * What the grand total covers, for the note shown under it
- * (messages: BookingForm.priceNotes.<kind>, Hero.estimate.notes.<kind>):
+ * (messages: BookingForm.priceNotes.<kind>):
  *   fixedFare   airport transfers and cabs — driver and fuel included
  *   selfDrive   the vehicle and estimated fuel
  *   withDriver  Private rides and rentals with a driver — vehicle, fuel and service fee

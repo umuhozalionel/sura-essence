@@ -9,8 +9,8 @@ import { useFormatter, useTranslations } from "next-intl";
 import { Link } from "@/i18n/navigation";
 import { optimizedBg } from "@/lib/optimized-bg";
 import { getIcon } from "@/lib/icons";
-import { VEHICLES, destinationPrice, getDestination } from "@/lib/pricing";
-import { usePricing } from "@/components/pricing-provider";
+import { VEHICLES, destinationPrice, getDestination, holidayPricing, inHoliday, isOffered, todayInRwanda } from "@/lib/pricing";
+import { useHolidayNote, usePricing } from "@/components/pricing-provider";
 import { OPENWEATHER_KEY } from "@/lib/weather";
 import { useIsClient } from "@/lib/use-is-client";
 
@@ -51,7 +51,11 @@ const transferHref = (destinationId: string, name: string, extra = "") => {
 const TRANSFER_HREF = "/movana/book?tab=city&serviceType=inter_city&rideMode=private";
 
 function TransfersContent() {
-  const pricing = usePricing();
+  const rates = usePricing();
+  // These prices are for a trip today.
+  const today = todayInRwanda();
+  const pricing = holidayPricing([today], rates);
+  const holidayNote = useHolidayNote();
   const t = useTranslations("Transfers");
   const tr = useTranslations("Transfers.routes");
   const format = useFormatter();
@@ -304,7 +308,7 @@ function TransfersContent() {
 
                   {/* Vehicle Pricing */}
                   <div className="lg:col-span-6 grid grid-cols-2 sm:grid-cols-4 gap-2">
-                      {VEHICLES.map((vehicle) => {
+                      {VEHICLES.filter((v) => isOffered(v.id, rates)).map((vehicle) => {
                         const VehicleIcon = getIcon(vehicle.icon);
                         return (
                         // Labels can run to two lines ("Standard Sedan"), so every cell
@@ -335,6 +339,7 @@ function TransfersContent() {
           </div>
         </div>
         <p className="text-xs font-semibold text-muted-foreground text-right">{tr("priceNote")}</p>
+        {inHoliday(today, rates) && <p className="text-sm font-bold text-foreground text-right">{holidayNote}</p>}
         </div>
 
         <div className="flex justify-center">

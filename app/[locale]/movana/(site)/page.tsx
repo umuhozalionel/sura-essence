@@ -6,12 +6,12 @@ import { Link } from "@/i18n/navigation";
 import { getIcon } from "@/lib/icons";
 import PricingSection from "@/components/pricing-section";
 import { LeadMagnet } from "@/components/lead-magnet";
-import { QuoteSearch } from "@/components/quote-search";
+import BookingForm from "@/components/booking-form";
 import { Testimonials } from "@/components/testimonials";
 
 /*
- * The SURA Movana home: the brand line and a live quote (the same QuoteSearch as
- * the hub), one card per Movana page, the fleet and rates, the arrival guide and guest stories.
+ * The SURA Movana home: the brand line and the short version of the booking form
+ * (it opens /movana/book filled in), one card per Movana page, the fleet and rates, the arrival guide and guest stories.
  */
 
 // Card order, link and icon. Words: Brands.movana.nav.<id> and Brands.movana.home.cards.<id>.
@@ -63,13 +63,13 @@ export default async function MovanaHomePage({ params }: Props) {
             </div>
           </div>
 
-          {/* The quick quote. Nothing here clips, so place suggestions can hang below the card. */}
+          {/* The short booking form. Nothing here clips, so place suggestions can hang below the card. */}
           <div className="flex min-w-0 flex-col gap-4">
             <div className="flex flex-col gap-1">
               <h2 className="text-2xl md:text-3xl font-medium tracking-[-0.01em]">{t("home.quoteTitle")}</h2>
               <p className="text-sm md:text-base text-white/90">{t("home.quoteSubtitle")}</p>
             </div>
-            <QuoteSearch layout="compact" />
+            <BookingForm short brand="movana" />
           </div>
         </div>
       </section>

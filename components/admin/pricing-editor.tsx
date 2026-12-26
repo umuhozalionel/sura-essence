@@ -10,14 +10,16 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
-import { VEHICLES, fuelPriceFor, type PricingConfig } from "@/lib/pricing";
+import { DEFAULT_VEHICLE, VEHICLES, fuelPriceFor, inHoliday, isOffered, todayInRwanda, type PricingConfig } from "@/lib/pricing";
 import {
   CAB_BANDS, PRICING_GROUPS, RATE_KEYS, changedPaths, checkConfig, checkField, getAt, isBigChange, pricingField, setAt,
   type LivePricing, type PricingChange, type PricingField,
 } from "@/lib/cms/pricing-config";
 import { useSiteText } from "@/components/site-text";
+import { CarDaysPanel } from "./car-days";
 import { PageHeader, Panel } from "./page-header";
 import { AdminDialog } from "./admin-dialog";
+import { AdminSelect } from "./admin-select";
 import { DestinationsTable, FuelBadge, PricingMethods } from "./fleet-rates";
 import { rwf } from "./format";
 import { LoadErrorRow, SessionEnded, apiError, cmsApi, jsonInit, useSessionEnded } from "./cms/kit";
@@ -127,9 +129,15 @@ export function PricingEditor() {
     },
     [t, tv],
   );
+  const monthName = (m: number) => format.dateTime(new Date(Date.UTC(2024, m - 1, 1)), { month: "long", timeZone: "UTC" });
   const shown = (f: PricingField, n: number) =>
     f.unit === "rwf" ? rwf(format, n)
     : f.unit === "percent" ? format.number(n, { style: "percent", maximumFractionDigits: 2 })
+    : f.unit === "switch" ? t(n ? "holiday.on" : "holiday.off")
+    : f.unit === "clock" ? `${n}:00`
+    : f.unit === "times" ? `× ${format.number(n)}`
+    : f.unit === "month" ? monthName(n)
+    : f.unit === "day" ? format.number(n)
     : `${format.number(n)} ${t(`units.${f.unit}`)}`;
 
   const type = (path: string, s: string) => {
@@ -307,6 +315,33 @@ export function PricingEditor() {
     );
   };
 
+  /** A start or end of the season: a day and a month, each saved as soon as it's chosen. */
+  const seasonDate = (side: "from" | "to") => {
+    const pick = (part: "Day" | "Month", options: number[], text: (n: number) => string, className: string) => {
+      const path = `holiday.${side}${part}`;
+      return (
+        <AdminSelect
+          aria-label={label(path)}
+          className={className}
+          value={getAt(live!.config, path)}
+          disabled={Boolean(saving[path])}
+          onChange={(e) => void commit(path, Number(e.target.value))}
+        >
+          {options.map((n) => <option key={n} value={n}>{text(n)}</option>)}
+        </AdminSelect>
+      );
+    };
+    return (
+      <div className="min-w-0 space-y-1.5">
+        <p className="text-sm font-medium">{t(`holiday.${side}`)}</p>
+        <div className="flex gap-2">
+          {pick("Day", Array.from({ length: 31 }, (_, i) => i + 1), String, "w-20")}
+          {pick("Month", Array.from({ length: 12 }, (_, i) => i + 1), monthName, "min-w-0 flex-1")}
+        </div>
+      </div>
+    );
+  };
+
   const when = (ms: number) => format.dateTime(new Date(ms), { dateStyle: "medium", timeStyle: "short" });
   const confirmField = confirm ? pricingField(confirm.path)! : null;
   const classesOn = (fuel: "petrol" | "diesel") => VEHICLES.filter((v) => v.fuel === fuel).map((v) => tv(`${v.id}.name`)).join(", ");
@@ -353,6 +388,8 @@ export function PricingEditor() {
 
       {live && (
         <>
+          <CarDaysPanel cfg={live.config} />
+
           {/* Headline rates, editable in place */}
           <section aria-label={tc("label")} className="grid gap-4 sm:grid-cols-2 lg:grid-cols-6">
             <RateCard className="lg:col-span-3" label={tc("petrol")} icon={Fuel} value={inline("fuelPricePerLitre.petrol", "lg")} hint={tc("fuelHint", { classes: classesOn("petrol") })} />
@@ -374,10 +411,52 @@ export function PricingEditor() {
             <RateCard className="sm:col-span-2 lg:col-span-2" label={tc("recovery")} icon={Truck} value={inline("vehicleRecoveryFee", "lg")} hint={tc("recoveryHint")} />
           </section>
 
+          {/* Holiday season: the car price goes up by itself between two dates, every year */}
+          <Panel
+            title={t("holiday.title")}
+            description={t("holiday.subtitle")}
+            action={
+              <button
+                type="button"
+                role="switch"
+                aria-checked={live.config.holiday.on === 1}
+                aria-label={t("fields.holiday.on")}
+                disabled={Boolean(saving["holiday.on"])}
+                onClick={() => void commit("holiday.on", live.config.holiday.on ? 0 : 1)}
+                className="flex shrink-0 items-center gap-2 rounded-md py-1 text-sm font-medium outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50"
+              >
+                {t(live.config.holiday.on ? "holiday.on" : "holiday.off")}
+                <span aria-hidden className={cn("relative h-6 w-11 rounded-full transition-colors", live.config.holiday.on ? "bg-primary" : "bg-muted-foreground/40")}>
+                  <span className={cn("absolute top-1 left-1 size-4 rounded-full bg-white transition-transform", live.config.holiday.on && "translate-x-5")} />
+                </span>
+              </button>
+            }
+          >
+            <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+              {seasonDate("from")}
+              {seasonDate("to")}
+              <div className="space-y-1.5">
+                <p className="text-sm font-medium">{t("fields.holiday.carTimes")}</p>
+                {inline("holiday.carTimes", "lg")}
+              </div>
+            </div>
+            <p className="mt-5 border-t pt-4 text-sm">
+              <span className="font-medium">
+                {t(!live.config.holiday.on ? "holiday.stateOff" : inHoliday(todayInRwanda(), live.config) ? "holiday.stateNow" : "holiday.stateWaiting")}
+              </span>{" "}
+              {t("holiday.example", {
+                vehicle: tv(`${DEFAULT_VEHICLE}.name`),
+                normal: rwf(format, live.config.vehicleRates[DEFAULT_VEHICLE].basePrice),
+                holiday: rwf(format, live.config.vehicleRates[DEFAULT_VEHICLE].basePrice * (preview ?? live.config).holiday.carTimes),
+              })}
+            </p>
+            <p className="mt-1 text-sm text-muted-foreground">{t("holiday.scope")}</p>
+          </Panel>
+
           {/* The finer settings, as compact tiles */}
           <Panel title={t("more.title")} description={t("more.subtitle")}>
-            <div className="grid gap-6 md:grid-cols-3">
-              {(["hourly", "economy"] as const).map((id) => (
+            <div className="grid gap-6 md:grid-cols-2">
+              {(["hourly", "outOfTown", "economy"] as const).map((id) => (
                 <div key={id} className="md:col-span-1 space-y-3">
                   <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t(`groups.${id}`)}</p>
                   <dl className="divide-y rounded-lg border">
@@ -425,6 +504,7 @@ export function PricingEditor() {
                       <TableCell className="py-3 pl-5">
                         <p className="font-medium">{tv(`${v.id}.name`)}</p>
                         <p className="text-xs text-muted-foreground">{tv(`${v.id}.models`)}</p>
+                        {!isOffered(v.id, cfg!) && <p className="text-xs font-medium text-primary">{tcl("notOffered")}</p>}
                       </TableCell>
                       <TableCell className="py-3 text-right tabular-nums text-muted-foreground">{v.maxPassengers}</TableCell>
                       {RATE_KEYS.map((k) => (

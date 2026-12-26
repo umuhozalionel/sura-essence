@@ -12,10 +12,12 @@
 import { createHmac } from "node:crypto";
 import { getDb } from "./mongodb";
 import { createBooking } from "./admin-bookings";
-import { quoteRequest, toBookingInput, type BookingRequest, type PackagePrice } from "./booking-request";
+import { hasHolidayPrice, quoteRequest, roadPoints, toBookingInput, isPast, usesRoad, type BookingRequest, type PackagePrice } from "./booking-request";
 import { needsVehicle } from "./bookings";
 import { getActivePricing } from "./cms/pricing-config-server";
 import { quotePackage } from "./cms/site-data";
+import { getRoad } from "./road-server";
+import type { Road } from "./road";
 import { getTripRates } from "./cms/trip-rates-server";
 import { quoteTrip, readTripSelection, type TripQuote, type TripSelection } from "./trips";
 import { BOOKING_BRANDS, type Booking } from "./types";
@@ -56,6 +58,10 @@ export type WebsiteBookingResult =
   | { ok: false; reason: "invalid"; fields: string[] };
 
 export async function createWebsiteBooking(request: BookingRequest, ip: string): Promise<WebsiteBookingResult> {
+  // The form checks this too; a few minutes may go by while the customer finishes it.
+  if (usesRoad(request.service) && isPast({ date: request.startDate, time: request.time }, Date.now() - 15 * 60_000)) {
+    return { ok: false, reason: "invalid", fields: ["startDate"] };
+  }
   // The browser's total is never trusted. Car services are priced again from the same
   // rules at the active rates (pricing_config, or DEFAULT_PRICING if the database can't
   // answer); a package from its experience's tier × guests.
@@ -64,9 +70,14 @@ export async function createWebsiteBooking(request: BookingRequest, ip: string):
   let pkg: PackagePrice | null = null;
   let plan: { selection: TripSelection; total: number } | null = null;
   let tripQuote: TripQuote | null = null;
+  // The road is measured here again, too: the browser's distance is never trusted. Without
+  // two real places or a map service there is no price, and the team confirms one.
+  let road: Road | null = null;
   if (needsVehicle(request.service)) {
-    q = quoteRequest(request, request.vehicleId, config);
-    if (!q) return { ok: false, reason: "unpriceable" };
+    const points = roadPoints(request, config);
+    road = points && (await getRoad(points, config));
+    q = quoteRequest({ ...request, road }, request.vehicleId, config);
+    if (!q && !usesRoad(request.service)) return { ok: false, reason: "unpriceable" };
   } else if (request.service === "package") {
     if (!request.experienceId || !request.guests) return { ok: false, reason: "invalid", fields: ["experienceId"] };
     pkg = await quotePackage(request.experienceId, request.packageId, request.guests);
@@ -86,7 +97,8 @@ export async function createWebsiteBooking(request: BookingRequest, ip: string):
     return { ok: false, reason: "rateLimited" };
   }
 
-  const input = toBookingInput(request, q, pkg, plan);
+  const unseen = usesRoad(request.service) && request.grandTotal === null;
+  const input = toBookingInput(request, q, pkg, plan, { road, unseen, holiday: hasHolidayPrice({ ...request, road }, q, config) });
   const result = await createBooking(input, {
     // Any brand: the website books for both, and the brand comes from the service.
     brands: BOOKING_BRANDS,

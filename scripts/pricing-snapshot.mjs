@@ -66,6 +66,12 @@ function cases(cfg) {
               add({ fn: "quote", trip: "long", v, zone, distanceKm, oneWay, withDriver, days }, () =>
                 q({ kind: "long", zone, distanceKm, days, oneWay, withDriver }, v));
 
+    for (const mode of ["cab", "private"])
+      for (const [distanceKm, carKm] of [[26, 52], [38.7, 77.4], [60, 304], [121.6, 243.2], [225, 450], [250, 500]])
+        for (const [legs, days, minHours, hire] of [[1, 0, 0, false], [2, 1, 0, false], [2, 2, 0, false], [2, 5, 0, false], [1, 0, 10, true]])
+          add({ fn: "quote", trip: "outOfTown", v, mode, distanceKm, carKm, legs, days, minHours, hire }, () =>
+            q({ kind: "outOfTown", mode, distanceKm, carKm, legs, days, minHours, hire }, v));
+
     add({ fn: "fuelPriceFor", v }, () => (cfg ? P.fuelPriceFor(P.getVehicle(v, cfg), cfg) : P.fuelPriceFor(P.getVehicle(v))));
     for (const d of ["kigali", "akagera", "nowhere"])
       add({ fn: "destinationPrice", v, d }, () => (cfg ? P.destinationPrice(d, v, {}, cfg) : P.destinationPrice(d, v)));
@@ -176,8 +182,10 @@ if (!P.DEFAULT_PRICING) {
   };
   sensitivity("petrol +100 RWF moves only petrol quotes that burn fuel", (c) => { c.fuelPricePerLitre.petrol += 100; },
     (i, before) => vehicleOf(i.v).fuel === "petrol" && fuelBearing(before));
-  sensitivity("profit margin 0.3 → 0.31 moves only quotes with profit", (c) => { c.profitMargin = 0.31; },
-    (_i, before) => before.breakdown.profit > 0);
+  sensitivity("profit margin 0.3 → 0.31 moves only Kigali quotes with profit", (c) => { c.profitMargin = 0.31; },
+    (_i, before) => before.zone === "kigali" && before.breakdown.profit > 0);
+  sensitivity("out-of-town margin 0.15 → 0.16 moves only outside quotes with profit", (c) => { c.outOfTown.profitMargin = 0.16; },
+    (_i, before) => before.zone === "outside" && before.breakdown.profit > 0);
   sensitivity("outside service fee +1,000 moves only outside trips with a driver", (c) => { c.serviceFeePerDay.outside += 1000; },
     (_i, before) => before.zone === "outside" && before.breakdown.serviceFee > 0);
   sensitivity("sedan base price +1,000 moves only sedan quotes with a car base", (c) => { c.vehicleRates.sedan.basePrice += 1000; },

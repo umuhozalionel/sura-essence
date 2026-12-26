@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
-import { VEHICLES, fuelPriceFor, getVehicle } from "@/lib/pricing";
+import { VEHICLES, fuelPriceFor, getVehicle, isOffered } from "@/lib/pricing";
 import { usePricing } from "@/components/pricing-provider";
 import {
   BOOKING_LIMITS, brandForService, emptyBooking, isQuoteOnRequest, needsVehicle, parseBooking,
@@ -147,6 +147,8 @@ function EditorForm({
     const parsed = parseBooking({
       ...draft,
       service,
+      // A ride sent without a price stays that way until someone types one.
+      grandTotal: draft.grandTotal.trim() === "" && booking?.grandTotal === null ? null : draft.grandTotal,
       tripType: withVehicle ? draft.tripType : null,
       vehicleId: withVehicle ? draft.vehicleId || VEHICLES[0].id : "",
     });
@@ -214,7 +216,7 @@ function EditorForm({
             </Field>
             <Field id="vehicleId" label={t("fields.vehicle")} hint={fuelHint} required error={error("vehicleId")}>
               <AdminSelect value={draft.vehicleId || VEHICLES[0].id} onChange={(e) => set("vehicleId", e.target.value)}>
-                {VEHICLES.map((v) => (
+                {VEHICLES.filter((v) => isOffered(v.id, pricing) || v.id === draft.vehicleId).map((v) => (
                   <option key={v.id} value={v.id}>{label.vehicleName(v.id)}</option>
                 ))}
               </AdminSelect>

@@ -361,19 +361,24 @@ const EXPERIENCE_SCHEMA = doc({
   hero: obj({ promote: { bsonType: "bool" }, until: nullable(isoDate) }),
 });
 
-// Keep in step with VEHICLES, CabBand, BodyType and Zone in lib/pricing.ts (phase one: these 8 classes only).
+// Keep in step with VEHICLES, CabBand, BodyType and Zone in lib/pricing.ts .
 const PRICING_VEHICLES = ["sedan", "suv", "premium_suv", "luxury_suv", "van", "bus", "electric_sedan", "electric_suv"];
 const rwfAmount = num(0, 100000000);
 const fromKeys = (keys, schema) => obj(Object.fromEntries(keys.map((k) => [k, schema])));
+// `required` stays; `added` holds what came after the live document was first saved. Admin saves
+// those one number at a time, so none of them is required.
+const withAdded = (required, added) => ({ ...required, properties: { ...required.properties, ...added } });
+const anyOfThese = (properties) => ({ bsonType: "object", additionalProperties: false, properties });
+const RATES = { basePrice: rwfAmount, airportRate: rwfAmount, outsideSurcharge: rwfAmount };
 // pricing_config holds one document, _id "live", edited one field at a time (lib/cms/pricing-config-server.ts).
 const PRICING_SCHEMA = {
   $jsonSchema: obj(
     {
       _id: { enum: ["live"] },
       revision: num(1, 1000000000),
-      config: obj({
+      config: withAdded(obj({
         fuelPricePerLitre: fromKeys(["petrol", "diesel"], rwfAmount),
-        kmPerLitre: fromKeys(["sedan", "suv", "van", "bus"], num(0.1, 1000)),
+        kmPerLitre: withAdded(fromKeys(["sedan", "suv", "van", "bus"], num(0.1, 1000)), { hybrid: num(0.1, 1000) }),
         profitMargin: num(0, 1),
         serviceFeePerDay: fromKeys(["kigali", "outside"], rwfAmount),
         vehicleRecoveryFee: rwfAmount,
@@ -385,7 +390,15 @@ const PRICING_SCHEMA = {
           kmPerHour: num(0.1, 1000),
         }),
         cabFares: fromKeys(["standard", "executive", "premium"], obj({ base: rwfAmount, includedKm: num(0, 100), perKm: rwfAmount })),
-        vehicleRates: fromKeys(PRICING_VEHICLES, obj({ basePrice: rwfAmount, airportRate: rwfAmount, outsideSurcharge: rwfAmount })),
+        vehicleRates: withAdded(fromKeys(PRICING_VEHICLES, obj(RATES)), { hybrid_suv: anyOfThese(RATES) }),
+      }), {
+        outOfTown: anyOfThese({
+          cityKm: num(1, 100), taxiMaxKm: num(1, 300), roadKmPerHour: num(10, 120), extraHours: num(0, 12),
+          backByHour: num(12, 24), electricMaxKm: num(1, 300), profitMargin: num(0, 1),
+        }),
+        holiday: anyOfThese({
+          on: num(0, 1), carTimes: num(1, 5), fromMonth: num(1, 12), fromDay: num(1, 31), toMonth: num(1, 12), toDay: num(1, 31),
+        }),
       }),
       ...stamps,
     },

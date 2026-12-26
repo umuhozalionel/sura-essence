@@ -105,89 +105,7 @@
       "humidity": "Humidité : {value} %",
       "wind": "Vent : {value} km/h"
     },
-    "clock": "{time} CAT",
-    "tabs": {
-      "cityRide": "Course en ville",
-      "interCity": "Interurbain",
-      "driver": "Chauffeur privé"
-    },
-    "form": {
-      "from": "Départ",
-      "to": "Arrivée",
-      "destinationSite": "Site de destination",
-      "duration": "Durée",
-      "departureDate": "Date de départ",
-      "class": "Catégorie",
-      "passengers": "Passager(s)",
-      "promoCode": "Code promo",
-      "departurePlaceholder": "Lieu de départ",
-      "destinationPlaceholder": "Destination",
-      "selectSite": "Choisir un site…",
-      "enterCode": "Saisir le code",
-      "hours": "{count, plural, one {# heure} other {# heures}}",
-      "showFleet": "Voir la flotte",
-      "learnMore": "En savoir plus"
-    },
-    "passengerOptions": {
-      "oneAdult": "1 adulte, 0 enfant",
-      "twoAdults": "2 adultes, 0 enfant",
-      "group": "Groupe (3+)"
-    },
-    "vehicles": {
-      "sedan": "Berline Standard",
-      "suv": "SUV Confort",
-      "van": "Van Exécutif",
-      "bus": "Bus Exécutif",
-      "premium_suv": "SUV Premium",
-      "luxury_suv": "SUV de luxe",
-      "electric_sedan": "Berline électrique",
-      "electric_suv": "SUV électrique"
-    },
-    "modes": {
-      "rideLabel": "Type de course",
-      "driverLabel": "Option chauffeur",
-      "cab": "Taxi",
-      "private": "Privé",
-      "withDriver": "Avec chauffeur",
-      "selfDrive": "Sans chauffeur",
-      "cabHint": "Tarif au km, chauffeur inclus",
-      "privateHint": "Voiture et chauffeur réservés, 3 heures minimum",
-      "withDriverHint": "Un chauffeur professionnel vous conduit",
-      "selfDriveHint": "Vous conduisez vous-même",
-      "chauffeurOnly": "{vehicle} : avec chauffeur uniquement",
-      "cabUnavailable": "{vehicle} : réservé en course privée"
-    },
-    "sites": {
-      "volcanoes": "Parc national des Volcans",
-      "akagera": "Parc national de l’Akagera",
-      "nyungwe": "Forêt de Nyungwe",
-      "rubavu": "Lac Kivu (Rubavu)",
-      "huye": "Musée ethnographique"
-    },
-    "errors": {
-      "pickupAndDestination": "Veuillez sélectionner le lieu de départ et la destination.",
-      "pickupAndSite": "Veuillez sélectionner le lieu de départ et un site de destination.",
-      "pickup": "Veuillez sélectionner un lieu de départ."
-    },
-    "estimate": {
-      "cityTitle": "Estimation du transfert en ville",
-      "siteTitle": "Excursion : {site}",
-      "driverTitle": "Chauffeur privé ({hours, plural, one {# heure} other {# heures}})",
-      "distance": "Distance estimée",
-      "duration": "Durée estimée",
-      "price": "Total",
-      "notes": {
-        "fixedFare": "Remarque : il s’agit d’un tarif fixe. Chauffeur et carburant inclus.",
-        "selfDrive": "Remarque : ce prix inclut le véhicule et le carburant estimé.",
-        "withDriver": "Remarque : ce prix inclut le véhicule, le carburant et les frais de service."
-      },
-      "promo": "Promo",
-      "proceed": "Réserver un trajet",
-      "notAvailable": "N/D",
-      "hoursMinutes": "{hours} h {minutes} min",
-      "minutes": "{minutes} min",
-      "close": "Fermer"
-    }
+    "clock": "{time} CAT"
   },
   "HowItWorks": {
     "badge": "L’esprit SURA Iwacu",
@@ -1245,7 +1163,8 @@
         "van": "Van Exécutif",
         "bus": "Bus Exécutif",
         "electric_sedan": "Berline élec.",
-        "electric_suv": "SUV élec."
+        "electric_suv": "SUV élec.",
+        "hybrid_suv": "SUV hybride"
       },
       "priceNote": "Remarque : ce prix inclut le véhicule, le carburant et les frais de service.",
       "bookRoute": "Réserver un transfert vers {destination}",
@@ -2709,6 +2628,10 @@
         "label": "Chauffeur privé"
       },
       {
+        "id": "self",
+        "label": "Sans chauffeur"
+      },
+      {
         "id": "corporate",
         "label": "Entreprise"
       },
@@ -2772,11 +2695,17 @@
         "name": "SUV électrique",
         "models": "SUV 100 % électrique",
         "comfort": "Éco premium"
+      },
+      "hybrid_suv": {
+        "name": "SUV hybride",
+        "models": "SUV essence et électrique",
+        "comfort": "Éco confort"
       }
     },
     "seats": "{count, plural, one {# place} other {# places}}",
     "chauffeurOnlyBadge": "Avec chauffeur uniquement",
     "serviceGroupLabel": "Type de service",
+    "cityRide": "Course en ville",
     "serviceTypes": [
       {
         "id": "airport",
@@ -2798,8 +2727,10 @@
       "label": "Type de course",
       "cab": "Taxi",
       "private": "Privé",
-      "cabHint": "Tarif au km · chauffeur inclus",
-      "privateHint": "Voiture et chauffeur réservés · 3 h min.",
+      "cabHint": "Prix selon la distance",
+      "privateHint": "Réservé · 3 h minimum",
+      "cabExplain": "Un seul trajet, d’un lieu à un autre. Le prix suit la distance, chauffeur et carburant inclus. Idéal pour les courts trajets, jusqu’à {km} km de Kigali.",
+      "privateExplain": "Une voiture et un chauffeur réservés pour vous, pour {hours} heures au moins. Le carburant est inclus et, hors de Kigali, le retour du chauffeur aussi. Idéal pour plusieurs arrêts, des bagages ou la campagne. À plus de {km} km de Kigali, tous les trajets sont privés.",
       "cabUnavailable": "Le véhicule {vehicle} n’est pas proposé en taxi : il est réservé en course privée."
     },
     "driverMode": {
@@ -2919,10 +2850,45 @@
     "notesSection": "Demandes particulières",
     "notesPlaceholder": "Siège enfant, accès fauteuil roulant, eau en bouteille, itinéraire précis, discrétion…",
     "totalEstimate": "Total",
+    "airportFix": {
+      "text": "Vous avez choisi Aéroport, mais aucun des deux lieux n’est l’aéroport.",
+      "change": "Passer à « {service} »"
+    },
+    "area": {
+      "label": "Où se passe votre trajet ?",
+      "kigali": "À Kigali",
+      "kigaliHint": "Ville et aéroport",
+      "country": "Hors de Kigali",
+      "countryHint": "À la campagne",
+      "change": "Passer à « {area} »",
+      "wrong": {
+        "kigali": "Ces lieux sont à Kigali, et vous avez choisi Hors de Kigali.",
+        "country": "L’un de ces lieux est hors de Kigali, et vous avez choisi À Kigali."
+      }
+    },
+    "carDays": {
+      "part": "Ce trajet compte pour une partie d’une journée de voiture : environ {hours} heures, avec le retour à Kigali.",
+      "one": "Ce trajet compte pour 1 journée de voiture, avec le retour à Kigali.",
+      "far": "Ce trajet compte pour {count} journées de voiture : avec le retour à Kigali, il faut environ {hours} heures.",
+      "late": "{count, plural, one {Une journée de voiture de plus est comptée} other {# journées de voiture de plus sont comptées}}, car la voiture rentre tard.",
+      "stays": "Ce trajet compte pour {count} journées de voiture : elle reste avec vous jusqu’au jour de votre retour.",
+      "rides": "Ce voyage compte pour deux trajets séparés : la voiture rentre après le premier et revient vous chercher.",
+      "afterMidnight": "Le trajet finit après minuit, mais aucune journée n’est ajoutée.",
+      "kept": "{count, plural, one {Vous gardez la voiture 1 jour} other {Vous gardez la voiture # jours}} et la ramenez à Kigali."
+    },
     "priceNotes": {
       "fixedFare": "Remarque : il s’agit d’un tarif fixe. Chauffeur et carburant inclus.",
       "selfDrive": "Remarque : ce prix inclut le véhicule et le carburant estimé.",
-      "withDriver": "Remarque : ce prix inclut le véhicule, le carburant et les frais de service."
+      "withDriver": "Remarque : ce prix inclut le véhicule, le carburant et les frais de service.",
+      "outOfTown": "Véhicule, carburant, chauffeur et retour du chauffeur à Kigali inclus.",
+      "holiday": "Tarif des fêtes, du {from} au {to} : les voitures coûtent plus cher à ces dates.",
+      "noCar": "Dont {extra} de supplément : nos voitures de ce type sont toutes prises ce jour-là.",
+      "lateGone": "La voiture ne peut pas être de retour à Kigali avant {backBy} : une deuxième journée de voiture est incluse.",
+      "late": "La voiture ne peut pas être de retour à Kigali avant {backBy} : une deuxième journée de voiture est incluse. Partez à {leaveBy} au plus tard et le prix est de {price}.",
+      "lateBack": "Le trajet retour arrive à Kigali après {backBy} : une journée de voiture de plus est incluse. Repartez à {leaveBy} au plus tard et le prix est de {price}.",
+      "lateBackGone": "Le trajet retour arrive à Kigali après {backBy} : une journée de voiture de plus est incluse.",
+      "lateHire": "Cette location finit après {backBy} : une deuxième journée de voiture est incluse. Commencez à {leaveBy} au plus tard et le prix est de {price}.",
+      "lateHireGone": "Cette location finit après {backBy} : une deuxième journée de voiture est incluse."
     },
     "chooseDestination": "Choisissez une destination pour voir le prix",
     "submit": "Réserver via WhatsApp",
@@ -2930,7 +2896,9 @@
       "searchUnavailable": "Recherche indisponible — saisissez votre adresse manuellement.",
       "geolocationUnsupported": "La géolocalisation n’est pas prise en charge par votre navigateur.",
       "reverseFailed": "Impossible de déterminer votre adresse. Saisissez-la plutôt à la main.",
-      "locationDenied": "L’accès à votre position a été refusé."
+      "locationDenied": "L’accès à votre position a été refusé.",
+      "locationFailed": "Nous n’avons pas trouvé votre position. Saisissez plutôt votre lieu de départ.",
+      "outsideRwanda": "Vous semblez être hors du Rwanda. Saisissez plutôt votre lieu de prise en charge."
     },
     "currentLocation": "Position actuelle",
     "whatsapp": {
@@ -2960,13 +2928,19 @@
       "days": "🗓️ *Jours*",
       "tour": "🗺️ *Visite*",
       "returnToPickup": "Oui, retour au point de départ",
-      "reference": "🔖 *Référence*"
+      "reference": "🔖 *Référence*",
+      "distance": "🛣️ *Distance*",
+      "map": "🗺️ *Carte*",
+      "priceByTeam": "à confirmer par votre équipe",
+      "serviceSelf": "Voiture sans chauffeur",
+      "serviceSelfHours": "Voiture sans chauffeur ({hours} h)",
+      "caution": "🔐 *Caution remboursable*"
     },
     "steps": {
       "label": "Étapes de réservation",
       "vehicle": "Véhicule",
       "route": "Trajet et horaire",
-      "details": "Vos coordonnées",
+      "details": "Contact",
       "back": "Retour",
       "next": "Suivant"
     },
@@ -2976,11 +2950,20 @@
     "selectedTour": "Visite choisie",
     "removeTour": "Retirer la visite choisie",
     "required": {
+      "time": "Choisissez l’heure de prise en charge.",
+      "past": "Cette heure de prise en charge est déjà passée. Choisissez-en une plus tardive.",
+      "rideArea": "Choisissez d’abord À Kigali ou Hors de Kigali.",
       "destination": "Choisissez une destination pour continuer.",
       "date": "Choisissez une date pour votre trajet.",
       "name": "Indiquez votre nom pour que nous sachions qui accueillir.",
       "phone": "Indiquez un numéro de téléphone ou WhatsApp pour la confirmation.",
-      "phoneInvalid": "Vérifiez le numéro : chiffres uniquement, avec + et l’indicatif hors du Rwanda."
+      "phoneInvalid": "Vérifiez le numéro : chiffres uniquement, avec + et l’indicatif hors du Rwanda.",
+      "pickup": "Choisissez votre lieu de prise en charge.",
+      "place": "Choisissez votre lieu dans la liste, pour que le chauffeur aille au bon endroit.",
+      "airport": "Choisissez l’aéroport comme départ ou destination, ou utilisez « {service} ».",
+      "returnDate": "Choisissez votre date de retour (le jour de l’aller ou après).",
+      "measuring": "Un instant, nous calculons la distance.",
+      "confirmPlaces": "Vérifiez les lieux, puis cochez « Est-ce le bon endroit ? »."
     },
     "submitting": "Enregistrement de votre réservation…",
     "submitSaved": "Réservation enregistrée · référence {ref}. WhatsApp s’ouvre pour que notre équipe confirme.",
@@ -3054,7 +3037,69 @@
         "submit": "Demander mon itinéraire",
         "whatsappHeader": "🧭 *Demande d’itinéraire sur mesure SURA Iwacu*"
       }
-    }
+    },
+    "places": {
+      "inDistrict": "district de {name}",
+      "near": "près de {town}",
+      "which": "Quel lieu « {name} » ?",
+      "whichHint": "Plusieurs lieux portent ce nom. Vérifiez le district.",
+      "fromKigali": "à environ {km} km de Kigali",
+      "choose": "Choisissez votre lieu dans la liste.",
+      "none": "Aucun lieu trouvé. Vérifiez l’orthographe, essayez la ville la plus proche ou collez un code Google Plus.",
+      "unavailable": "La recherche de lieux ne répond pas pour le moment. Essayez la ville la plus proche, ou envoyez votre demande et nous confirmerons le prix.",
+      "kinds": {
+        "town": "Ville ou quartier",
+        "hotel": "Hôtel",
+        "health": "Centre de santé",
+        "school": "École",
+        "worship": "Lieu de culte",
+        "food": "Restaurant ou café",
+        "airport": "Aéroport",
+        "transport": "Arrêt de bus",
+        "road": "Rue",
+        "shop": "Commerce",
+        "park": "Parc"
+      }
+    },
+    "road": "{km} km, environ {time}",
+    "minutes": "{minutes} min",
+    "hoursMinutes": "{hours} h {minutes}",
+    "noPrice": {
+      "choose": "Choisissez le départ et la destination dans la liste pour voir le prix",
+      "hirePlace": "Choisissez où vous allez pour voir le prix",
+      "airport": "Choisissez l’aéroport comme départ ou destination, ou utilisez « {service} »",
+      "returnDate": "Ajoutez vos dates d’aller et de retour pour voir le prix",
+      "measuring": "Calcul de la distance…",
+      "team": "Nous confirmerons votre prix sur WhatsApp"
+    },
+    "electricAway": "Voiture électrique hors de Kigali : notre équipe confirmera avec vous l’autonomie et la recharge.",
+    "suggest": {
+      "title": "Bien adapté à ce trajet : {vehicle}, {price}",
+      "electric": "C’est un trajet plus court et plus facile : une voiture électrique convient bien.",
+      "hybrid": "C’est une longue route avec des collines : un SUV hybride convient bien.",
+      "choose": "Choisir cette voiture"
+    },
+    "askTeam": {
+      "label": "Mon lieu n’est pas dans la liste",
+      "hint": "Envoyez ce que vous avez saisi. Notre équipe le trouvera et confirmera votre prix sur WhatsApp."
+    },
+    "check": {
+      "title": "Vérifiez avant d’envoyer",
+      "road": "Distance",
+      "car": "Voiture",
+      "when": "Quand",
+      "question": "Est-ce le bon endroit ?",
+      "yes": "Oui, les lieux, la distance et l’heure sont corrects."
+    },
+    "hire": {
+      "where": "Où allez-vous ?",
+      "includedKm": "Jusqu’à {km} km de route inclus."
+    },
+    "caution": {
+      "label": "Caution remboursable",
+      "hint": "Non comprise dans le total. Notre équipe la reçoit à la confirmation, et elle vous est rendue au retour de la voiture."
+    },
+    "continue": "Continuer la réservation"
   },
   "BookingConfirmation": {
     "loading": "Chargement de la confirmation…",
@@ -3416,13 +3461,14 @@
         "service": "Frais de service par jour",
         "serviceHint": "À Kigali · {outside} hors Kigali",
         "margin": "Marge bénéficiaire",
-        "marginHint": "Sur le carburant et les frais de service uniquement",
+        "marginHint": "Sur le carburant et les frais de service, à Kigali et pour les voyages Iwacu. Les trajets Movana hors de Kigali ont la leur, dans Hors de la ville.",
         "recovery": "Frais de récupération du véhicule",
         "recoveryHint": "Sans chauffeur, aller simple"
       },
       "classes": {
         "title": "Catégories de véhicules",
-        "subtitle": "Tarifs et règles des 8 catégories",
+        "subtitle": "Tarifs et règles de chaque catégorie",
+        "notOffered": "Masqué : pas encore de prix",
         "class": "Catégorie",
         "seats": "Places",
         "base": "Base / jour",
@@ -3442,13 +3488,15 @@
         "title": "Comment les trajets sont tarifés",
         "subtitle": "Chaque total est arrondi au multiple supérieur de {step} RWF",
         "airportTitle": "Transfert aéroport",
-        "airportBody": "Un tarif fixe par catégorie, chauffeur et carburant inclus.",
+        "airportBody": "Un tarif fixe par catégorie à Kigali et ses environs, chauffeur et carburant inclus. Plus loin, le tarif est celui d’un trajet hors de la ville.",
         "cabTitle": "Taxi en ville",
         "cabBody": "Un tarif de base couvre les {km} premiers km, puis un prix au km. Chauffeur inclus, sans frais journaliers.",
         "hourlyTitle": "Courses privées et location à l’heure",
         "hourlyBody": "Le tarif journalier réparti sur {hours} heures : véhicule et frais de service à l’heure, {min} heures minimum, et jamais plus d’une journée jusqu’à {max} heures. Carburant estimé à {km} km par heure.",
-        "longTitle": "Longs trajets et journées complètes",
-        "longBody": "Véhicule × jours + supplément hors Kigali + frais de service × jours + carburant (au prix de l’essence ou du diesel selon la catégorie) + {margin} du carburant et des frais de service. En aller simple avec chauffeur, le retour à vide est inclus ; sans chauffeur, les frais de récupération s’ajoutent à la place."
+        "longTitle": "Voyages Iwacu et visites de Kigali",
+        "longBody": "Véhicule × jours + supplément hors Kigali + frais de service × jours + carburant (au prix de l’essence ou du diesel selon la catégorie) + {margin} du carburant et des frais de service. En aller simple avec chauffeur, le retour à vide est inclus ; sans chauffeur, les frais de récupération s’ajoutent à la place.",
+        "townTitle": "Trajets hors de la ville",
+        "townBody": "Toute course de plus de {city} km ou hors de Kigali. La voiture est comptée depuis Kigali et retour à {speed} km par heure, plus {extra} heures : véhicule et frais de service hors Kigali pour ces heures (une journée au plus, davantage au-delà de la plus longue réservation horaire), carburant pour chaque km et {margin} du carburant et des frais de service. Les taxis vont jusqu’à {taxi} km, et chaque km après {city} compte double. Pendant les fêtes, si un trajet, son retour ou une location à l’heure finit après {back}, une journée de voiture de plus est comptée (jamais pour les taxis), sauf si vous avez indiqué qu’une des vôtres est libre ce jour-là."
       },
       "destinations": {
         "title": "Distances et prix indicatifs",
@@ -3463,7 +3511,8 @@
         "zone": {
           "kigali": "Kigali",
           "outside": "Hors Kigali"
-        }
+        },
+        "onRequest": "Sur demande"
       }
     },
     "testimonials": {
@@ -4129,6 +4178,45 @@
     "pricing": {
       "refresh": "Actualiser",
       "close": "Fermer",
+      "carDays": {
+        "title": "Voitures libres chaque jour",
+        "subtitle": "Indiquez chaque jour si une de vos voitures est libre. Chaque choix s’enregistre tout seul.",
+        "today": "Aujourd’hui",
+        "tomorrow": "Demain",
+        "date": "Autre jour",
+        "extra": "Ajouté quand aucune n’est libre",
+        "save": "Enregistrer",
+        "saved": "Enregistré. Le site l’utilise dès maintenant.",
+        "error": "Non enregistré. Vérifiez votre connexion et réessayez.",
+        "invalid": "Entrez un nombre entier de 0 à 1 000 000.",
+        "next": "Jours marqués",
+        "none": "Aucun jour n’est indiqué.",
+        "scope": "Ajouté une fois par réservation, même si la voiture part plusieurs jours, mais jamais pour les taxis. La saison des fêtes ne le double pas. Les voyages Iwacu ne changent pas.",
+        "states": {
+          "ours": "Libre",
+          "taken": "Aucune",
+          "unmarked": "Non indiqué"
+        },
+        "effects": {
+          "ours": "Prix normal. Pas de deuxième journée si le retour est tardif.",
+          "taken": "+{extra}, sauf pour les taxis. Pour les trajets de fêtes qui finissent après {back}, une deuxième journée de voiture aussi.",
+          "unmarked": "Prix normal. Pour les trajets de fêtes qui finissent après {back}, une deuxième journée de voiture, au cas où il faudrait louer."
+        },
+        "choose": "{vehicle}, {date}"
+      },
+      "holiday": {
+        "title": "Prix des fêtes",
+        "subtitle": "Le prix de la voiture augmente tout seul entre ces deux dates, chaque année. Il suit la date du voyage, pas celle de la réservation.",
+        "on": "Activé",
+        "off": "Désactivé",
+        "from": "Premier jour",
+        "to": "Dernier jour",
+        "stateNow": "Actif aujourd’hui.",
+        "stateWaiting": "Pas actif aujourd’hui : il démarre tout seul.",
+        "stateOff": "Désactivé : les clients paient le prix normal toute l’année.",
+        "example": "{vehicle} par jour : {normal} en temps normal, {holiday} pendant les fêtes.",
+        "scope": "Seul le prix de la voiture change, pour les courses Movana et les voyages Iwacu. Le carburant, le chauffeur, les taxis et les prix aéroport restent les mêmes. Les tableaux de cette page montrent les prix normaux."
+      },
       "vehicleClass": "Catégorie",
       "groups": {
         "fuel": "Prix du carburant",
@@ -4137,7 +4225,9 @@
         "economy": "Consommation",
         "cab": "Tarifs taxi en ville",
         "vehicles": "Tarifs par catégorie",
-        "rounding": "Arrondi"
+        "rounding": "Arrondi",
+        "outOfTown": "Hors de la ville",
+        "holiday": "Période des fêtes"
       },
       "fields": {
         "fuelPricePerLitre": {
@@ -4161,7 +4251,8 @@
           "sedan": "Berline",
           "suv": "SUV",
           "van": "Van",
-          "bus": "Bus"
+          "bus": "Bus",
+          "hybrid": "SUV hybride"
         },
         "cab": {
           "base": "Prise en charge",
@@ -4170,7 +4261,24 @@
         },
         "basePrice": "Base / jour",
         "airportRate": "Aéroport",
-        "outsideSurcharge": "Hors Kigali"
+        "outsideSurcharge": "Hors Kigali",
+        "outOfTown": {
+          "cityKm": "Courses en ville jusqu’à",
+          "taxiMaxKm": "Taxis jusqu’à",
+          "roadKmPerHour": "Vitesse hors de la ville",
+          "extraHours": "Temps ajouté par trajet",
+          "backByHour": "Fêtes : les voitures louées sont rendues avant",
+          "electricMaxKm": "Proposer une voiture électrique jusqu’à (aller simple)",
+          "profitMargin": "Marge hors de la ville"
+        },
+        "holiday": {
+          "on": "Prix des fêtes",
+          "carTimes": "Prix de la voiture multiplié par",
+          "fromMonth": "Début, mois",
+          "fromDay": "Début, jour",
+          "toMonth": "Fin, mois",
+          "toDay": "Fin, jour"
+        }
       },
       "units": {
         "rwf": "RWF",
@@ -4234,13 +4342,14 @@
         "invalid": "Non valide.",
         "required": "Obligatoire.",
         "unknownKey": "Non reconnu.",
-        "changedElsewhere": "Modifié par quelqu’un d’autre. La valeur en vigueur est affichée ci-dessus."
+        "changedElsewhere": "Modifié par quelqu’un d’autre. La valeur en vigueur est affichée ci-dessus.",
+        "belowCity": "Moins que la limite des courses en ville."
       },
       "editValue": "Modifier {field} ({value})",
       "inKigali": "À Kigali",
       "outsideKigali": "hors Kigali",
       "more": {
-        "title": "Location à l’heure, consommation et arrondi",
+        "title": "Location à l’heure, hors de la ville, consommation et arrondi",
         "subtitle": "Cliquez sur un chiffre pour le modifier. Chaque changement s’applique dès l’enregistrement."
       },
       "cabSubtitle": "Tarifs taxi en ville : une prise en charge qui couvre les premiers kilomètres, puis un tarif au km.",
@@ -5601,7 +5710,7 @@
             "note": "Inclus dans Basic : un sandwich ou un burger avec frites et salade au café de Gisakura."
           },
           "chosen": {
-            "note": "Du déjeuner à 10 000 RWF du café de Gisakura jusqu’à 50 000 RWF pour un déjeuner plus raffiné. Choisissez le montant ci-dessous."
+            "note": "Du déjeuner à {from} du café de Gisakura jusqu’à {to} pour un déjeuner plus raffiné. Choisissez le montant ci-dessous."
           }
         },
         "included": {
@@ -5791,7 +5900,7 @@
         },
         "chosen": {
           "name": "Déjeuner selon votre budget",
-          "note": "Un buffet à partir de 20 000 RWF par personne, ou un déjeuner plus raffiné jusqu’à 50 000 RWF. Choisissez le montant ci-dessous.",
+          "note": "Un buffet à partir de {from} par personne, ou un déjeuner plus raffiné jusqu’à {to}. Choisissez le montant ci-dessous.",
           "budget": "Budget déjeuner par personne",
           "budgetHint": "L’équipe prépare le déjeuner selon ce budget."
         },

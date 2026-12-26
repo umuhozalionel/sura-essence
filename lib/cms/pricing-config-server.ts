@@ -15,10 +15,11 @@ import { ObjectId } from "mongodb";
 import { DEFAULT_PRICING, VEHICLES, type PricingConfig } from "@/lib/pricing";
 import { isMongoConfigured } from "@/lib/mongodb";
 import type { AdminActor } from "@/lib/admin-auth";
+import { withDays } from "./car-days-server";
 import { CMS_TAGS, cachedRead, collection, invalidate, isDuplicateKey, toObjectId } from "./server";
 import { Reader, obj, type Parsed } from "./parse";
 import {
-  checkConfig, checkField, getAt, pricingField, setAt,
+  checkConfig, checkField, getAt, pricingField, setAt, withNewNumbers,
   type ActivePricing, type LivePricing, type PricingChange,
 } from "./pricing-config";
 
@@ -38,7 +39,7 @@ type LegacyVersionDoc = { _id: ObjectId; status?: string; config?: unknown; acti
 const pricingConfig = () => collection<LivePricingDoc>("pricing_config");
 const pricingChanges = () => collection<PricingChangeDoc>("pricing_changes", [{ key: { at: -1 } }, { key: { path: 1, at: -1 } }]);
 
-const toLive = (d: LivePricingDoc): LivePricing => ({ config: d.config, revision: d.revision, updatedAt: d.updatedAt.getTime() });
+const toLive = (d: LivePricingDoc): LivePricing => ({ config: withNewNumbers(d.config), revision: d.revision, updatedAt: d.updatedAt.getTime() });
 const toChange = (d: PricingChangeDoc): PricingChange => ({
   id: d._id.toHexString(), path: d.path, before: d.before, after: d.after, revision: d.revision, at: d.at.getTime(),
   undoOf: d.undoOf ? d.undoOf.toHexString() : null,
@@ -49,10 +50,10 @@ const toChange = (d: PricingChangeDoc): PricingChange => ({
 
 const BUILT_IN: ActivePricing = { revision: 0, config: DEFAULT_PRICING, source: "default" };
 
-const loadActive = cachedRead("pricing:live", CMS_TAGS.pricing, async (): Promise<ActivePricing> => {
+const loadActive = cachedRead("pricing:live:v3", CMS_TAGS.pricing, async (): Promise<ActivePricing> => {
   const col = await pricingConfig();
   const live = await col.findOne({ _id: LIVE });
-  if (live) return { revision: live.revision, config: live.config, source: "db" };
+  if (live) return { revision: live.revision, config: withNewNumbers(live.config), source: "db" };
   // Not migrated yet: the last activated version from the old workflow, if any.
   const legacy = await legacyActiveConfig();
   return legacy ? { revision: 0, config: legacy, source: "db" } : BUILT_IN;
@@ -61,8 +62,14 @@ const loadActive = cachedRead("pricing:live", CMS_TAGS.pricing, async (): Promis
 /** The rates the website prices with right now, and their revision. Never throws. */
 export async function getActivePricing(): Promise<ActivePricing> {
   if (!isMongoConfigured) return BUILT_IN;
+  return withDays(await activeRates());
+}
+
+async function activeRates(): Promise<ActivePricing> {
   try {
-    return await loadActive();
+    const active = await loadActive();
+    // Again here, not only when it's read: a cached copy can be older than the newest numbers.
+    return { ...active, config: withNewNumbers(active.config) };
   } catch (err) {
     console.error("[cms] live pricing unavailable, using DEFAULT_PRICING:", err);
     return BUILT_IN;
@@ -86,7 +93,8 @@ function numberMap<K extends string>(
 /** A full PricingConfig with exactly today's shape (every class, band, body type and zone, nothing added). */
 export function parsePricingConfig(v: unknown, field = "config"): Parsed<PricingConfig> {
   const r = new Reader();
-  const c = obj(v);
+  // Versions saved before outOfTown and holiday existed get their built-in numbers.
+  const c = { outOfTown: DEFAULT_PRICING.outOfTown, holiday: DEFAULT_PRICING.holiday, ...obj(v) } as Record<string, unknown>;
   const rwf = (n: unknown, f: string) => r.number(n, f, { min: 0, max: MAX_RWF, integer: true });
   const positive = (n: unknown, f: string) => r.number(n, f, { min: 0.1, max: 1000 });
   const hours = (n: unknown, f: string) => r.number(n, f, { min: 1, max: 24, integer: true });
@@ -113,6 +121,8 @@ export function parsePricingConfig(v: unknown, field = "config"): Parsed<Pricing
     vehicleRecoveryFee: rwf(c.vehicleRecoveryFee, `${field}.vehicleRecoveryFee`),
     roundTotalTo: r.number(c.roundTotalTo, `${field}.roundTotalTo`, { min: 1, max: 10_000, integer: true }),
     hourly,
+    outOfTown: numberMap(r, c.outOfTown, `${field}.outOfTown`, DEFAULT_PRICING.outOfTown, (n, f) => r.number(n, f, { min: 0, max: 300 })),
+    holiday: numberMap(r, c.holiday, `${field}.holiday`, DEFAULT_PRICING.holiday, (n, f) => r.number(n, f, { min: 0, max: 31 })),
     cabFares,
     vehicleRates,
   };
@@ -126,7 +136,7 @@ async function legacyActiveConfig(): Promise<PricingConfig | null> {
   const col = (await pricingConfig()) as unknown as import("mongodb").Collection<LegacyVersionDoc>;
   const doc = await col.find({ status: "active" }).sort({ activatedAt: -1 }).limit(1).next();
   if (!doc) return null;
-  const parsed = parsePricingConfig(doc.config);
+  const parsed = parsePricingConfig(withNewNumbers(doc.config as PricingConfig));
   return parsed.ok ? parsed.value : null;
 }
 

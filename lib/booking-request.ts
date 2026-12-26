@@ -10,18 +10,34 @@
  */
 import {
   DEFAULT_PRICING,
+  getDestination,
   getVehicle,
+  holidayPricing,
+  inHoliday,
+  isOffered,
+  lateBy,
+  clockHours,
+  billedHours,
+  cabReaches,
+  hoursAway,
+  REAL_KM_PER_HOUR,
+  SELF_DRIVE_CAUTION_RWF,
+  carDayState,
+  isRented,
   quote,
-  routeDistanceKm,
+  todayInRwanda,
   trips,
+  withCarDays,
   type CityRideMode,
   type PriceNoteKind,
   type PricingConfig,
   type PricingMethod,
   type Quote,
   type Trip,
+  type VehicleId,
 } from "./pricing";
-import { BOOKING_LIMITS, isBookingService } from "./bookings";
+import { BOOKING_LIMITS, isBookingService, needsVehicle } from "./bookings";
+import { inKigali, isAirport, mapLink, type Point, type Road } from "./road";
 import { BUDGET_BANDS, type BookingService, type BudgetBand } from "./types";
 import { totalGuests, tripSummaryLines, type TripSelection } from "./trips";
 
@@ -56,8 +72,10 @@ export interface BookingRequest {
   luggage: string | null;
   pickup: Place;
   stops: Place[];
-  /** Airport / A to B drop-off. */
+  /** Airport / A to B drop-off, or where an hourly hire goes when it leaves Kigali. */
   dropoff: Place | null;
+  /** Hourly hire: the car leaves Kigali (then dropoff says where to). */
+  leavesKigali: boolean;
   /** Drop-off address, tour name, trip destination or experience, for people; "" for hourly hire. */
   destination: string;
   /** Trips: a destination id from lib/pricing.ts. */
@@ -103,11 +121,71 @@ export interface BookingRequest {
 /** What pricing needs from a request. The form builds this from its own state, too. */
 export type PricingFields = Pick<
   BookingRequest,
-  "service" | "rideMode" | "withDriver" | "hours" | "destinationId" | "days" | "returnTrip" | "pickup" | "stops" | "dropoff"
->;
+  "service" | "rideMode" | "withDriver" | "hours" | "destinationId" | "days" | "returnTrip" | "pickup" | "stops" | "dropoff" |
+  "leavesKigali" | "startDate" | "time" | "returnLeg"
+> & {
+  /** The measured road (lib/road.ts), or null while there isn't one. Never read from the browser. */
+  road: Road | null;
+};
+
+/** Services priced on a real road between real places. */
+export const usesRoad = (service: BookingService) => service === "airport" || service === "inter_city" || service === "hourly";
+
+/** An hourly hire that needs its road: it leaves Kigali, or starts outside it. */
+export const hireLeavesKigali = (f: Pick<PricingFields, "service" | "leavesKigali" | "pickup">, cfg: PricingConfig = DEFAULT_PRICING) =>
+  f.service === "hourly" && (f.leavesKigali || (f.pickup.coords !== null && !inKigali(f.pickup.coords, cfg)));
+
+/**
+ * The places the car goes through, in order, or null until every one of them
+ * is a real place (picked from the list, not just typed).
+ */
+export function roadPoints(f: Pick<PricingFields, "service" | "leavesKigali" | "pickup" | "stops" | "dropoff">, cfg: PricingConfig = DEFAULT_PRICING): Point[] | null {
+  if (!usesRoad(f.service) || (f.service === "hourly" && !hireLeavesKigali(f, cfg))) return null;
+  const places = [f.pickup, ...f.stops.filter((s) => s.name.trim() || s.coords), f.dropoff];
+  const points = places.map((p) => p?.coords ?? null);
+  return points.every((p): p is Point => p !== null) ? points : null;
+}
+
+/** Why there is no price yet. "team" reasons: the customer can send it and the team quotes. */
+export type NoPrice = "places" | "airport" | "returnDate" | "road";
+
+export function noPriceReason(f: PricingFields, cfg: PricingConfig = DEFAULT_PRICING): NoPrice | null {
+  if (!usesRoad(f.service)) return null;
+  if (f.service === "hourly" && !hireLeavesKigali(f, cfg)) return null;
+  const points = roadPoints(f, cfg);
+  if (!points) return "places";
+  if (f.service === "airport" && !isAirport(points[0]) && !isAirport(points[points.length - 1])) return "airport";
+  if (!f.road) return "road";
+  if (f.returnTrip && !f.road.city && returnDays(f) === null) return "returnDate";
+  return null;
+}
+
+/** Days from the ride out to the ride back, both counted (1 = the same day); null without two good dates. */
+function returnDays(f: Pick<PricingFields, "startDate" | "returnLeg">): number | null {
+  const days = (Date.parse(f.returnLeg?.date ?? "") - Date.parse(f.startDate)) / 86_400_000 + 1;
+  return Number.isFinite(days) && days >= 1 ? Math.round(days) : null;
+}
+
+/** Rwanda's date and time now, "2026-12-26T15:03": it compares as text with another one. */
+export const nowInRwanda = (now = Date.now()) => new Date(now + 2 * 3_600_000).toISOString().slice(0, 16);
+
+/** Has this pickup already gone by? Without a time: only when the whole day has. */
+export const isPast = ({ date, time }: Schedule, now = Date.now()): boolean =>
+  /^\d{4}-\d{2}-\d{2}$/.test(date) && (time ? `${date}T${time}` < nowInRwanda(now) : date < nowInRwanda(now).slice(0, 10));
+
+/** Where the customer says the ride goes: it's asked first on Movana's form. */
+export type RideArea = "kigali" | "country";
+
+/** Where the chosen places really are. null: not enough of them yet to tell. */
+export function areaOf(f: Pick<PricingFields, "service" | "leavesKigali" | "pickup" | "stops" | "dropoff">, cfg: PricingConfig = DEFAULT_PRICING): RideArea | null {
+  const local = f.service === "hourly" && !f.leavesKigali;
+  const places = local ? [f.pickup] : [f.pickup, ...f.stops.filter((s) => s.name.trim() || s.coords), f.dropoff];
+  if (places.some((p) => p?.coords && !inKigali(p.coords, cfg))) return "country";
+  return places.every((p) => p?.coords) ? "kigali" : null;
+}
 
 /** The trip to price, or null when there isn't enough yet (e.g. no destination) or nothing to price by car. */
-export function tripFor(f: PricingFields): Trip | null {
+export function tripFor(f: PricingFields, cfg: PricingConfig = DEFAULT_PRICING): Trip | null {
   switch (f.service) {
     case "corporate":
     case "package":
@@ -115,20 +193,32 @@ export function tripFor(f: PricingFields): Trip | null {
     case "tailored_trip":
       return null;
     case "airport":
-      return trips.airport({ returnTrip: f.returnTrip });
     case "inter_city": {
-      // Real route distance once both ends are picked; a typical distance until then.
-      const from = f.pickup.coords;
-      const to = f.dropoff?.coords ?? null;
-      const route = from && to
-        ? routeDistanceKm([from, ...f.stops.flatMap((s) => (s.coords ? [s.coords] : [])), to])
-        : null;
-      return trips.cityRide(f.rideMode ?? "cab", route, { returnTrip: f.returnTrip });
+      // No price without real places and a measured road between them.
+      if (!f.road || noPriceReason(f, cfg)) return null;
+      const mode: CityRideMode = f.service === "airport" ? "private" : f.rideMode ?? "cab";
+      if (!f.road.city) {
+        return {
+          kind: "outOfTown", mode, distanceKm: f.road.km, carKm: f.road.carKm, legs: f.returnTrip ? 2 : 1,
+          days: f.returnTrip ? returnDays(f) ?? 1 : 0, minHours: 0, hire: false,
+        };
+      }
+      return f.service === "airport"
+        ? trips.airport({ returnTrip: f.returnTrip })
+        : trips.cityRide(mode, f.road.km, { returnTrip: f.returnTrip });
     }
     case "city_tour":
       return trips.destination("kigali", { withDriver: f.withDriver, days: f.days ?? 1 });
     case "hourly":
-      return f.hours ? trips.hourly(f.hours, { withDriver: f.withDriver }) : null;
+      if (!hireLeavesKigali(f, cfg)) return f.hours ? trips.hourly(f.hours, { withDriver: f.withDriver }) : null;
+      if (!f.road || noPriceReason(f, cfg)) return null;
+      // Self-drive out of Kigali: whole days, there and back (the car comes back to Kigali).
+      if (!f.withDriver) return { kind: "long", zone: "outside", distanceKm: f.road.carKm, days: f.days ?? 1, oneWay: false, withDriver: false };
+      if (!f.hours) return null;
+      return {
+        kind: "outOfTown", mode: "private", distanceKm: f.road.km, carKm: f.road.carKm, legs: 1,
+        days: 0, minHours: f.hours, hire: true,
+      };
     case "trip":
       return f.destinationId
         ? trips.destination(f.destinationId, { withDriver: f.withDriver, returnTrip: f.returnTrip, days: f.days ?? 1 })
@@ -136,11 +226,163 @@ export function tripFor(f: PricingFields): Trip | null {
   }
 }
 
+/** A rented car goes back that night, and a day nobody marked may need one. Our own, marked free, can stay out. Holidays only. */
+const goesBack = (date: string, vehicleId: string, cfg: PricingConfig) =>
+  inHoliday(date, cfg) && carDayState(vehicleId, date, cfg.carDays) !== "ours";
+
+/** A ride out of Kigali that isn't a Cab and isn't already counted in whole days, with the real hours its car is on the road. */
+function awayTrip(f: PricingFields, vehicleId: string, cfg: PricingConfig) {
+  const trip = tripFor(f, cfg);
+  if (trip?.kind !== "outOfTown") return null;
+  if (trip.mode === "cab" && getVehicle(vehicleId).cab && cabReaches(trip.carKm, cfg)) return null;
+  if (Math.max(hoursAway(trip.carKm, cfg), trip.minHours) > cfg.hourly.maxHoursPerDay) return null;
+  return { ...trip, drive: trip.carKm / REAL_KM_PER_HOUR };
+}
+
+/** There and back on the same day: when the customer arrives, if the ride back is after that. */
+function sameDayArrival(f: PricingFields, drive: number): number | null {
+  const out = clockHours(f.time);
+  const back = clockHours(f.returnLeg?.time);
+  if (!f.returnTrip || returnDays(f) !== 1 || out === null || back === null) return null;
+  return back >= out + drive / 2 ? out + drive / 2 : null;
+}
+
+/**
+ * A trip or an hourly hire that starts too late for the car to be back by outOfTown.backByHour: the latest
+ * start that avoids the second day of the car. null: it's in time, or has no time yet.
+ * Only for departures in the holiday season: on normal days a price moves with the distance, the fuel
+ * and the car, and nothing else (Lionel, 26 Dec 2026). Same day there and back: lateReturn() decides.
+ */
+export function lateDeparture(f: PricingFields, vehicleId: string, cfg: PricingConfig = DEFAULT_PRICING): { leaveBy: string | null } | null {
+  if (!goesBack(startDay(f), vehicleId, cfg)) return null;
+  if (f.service === "hourly" && !hireLeavesKigali(f, cfg)) return f.hours ? lateBy(f.time, billedHours(f.hours, cfg), cfg) : null;
+  const planned = tripFor(f, cfg);
+  // Kept for one whole day: a country trip there and back, or a self-drive car.
+  if (planned?.kind === "long") {
+    return planned.zone === "outside" && planned.days === 1 && !planned.oneWay && (planned.withDriver || f.service === "hourly")
+      ? lateBy(f.time, planned.distanceKm / REAL_KM_PER_HOUR + cfg.outOfTown.extraHours, cfg) : null;
+  }
+  const trip = awayTrip(f, vehicleId, cfg);
+  if (!trip || sameDayArrival(f, trip.drive) !== null) return null;
+  return lateBy(f.time, Math.max(trip.drive + cfg.outOfTown.extraHours, trip.minHours), cfg);
+}
+
+/** The same for the ride back of a return trip: the latest hour to start back, or null when none works that day. */
+export function lateReturn(f: PricingFields, vehicleId: string, cfg: PricingConfig = DEFAULT_PRICING): { leaveBy: string | null } | null {
+  const trip = f.returnTrip ? awayTrip(f, vehicleId, cfg) : null;
+  const days = returnDays(f);
+  if (!trip || days === null || !goesBack(f.returnLeg!.date, vehicleId, cfg)) return null;
+  const arrival = sameDayArrival(f, trip.drive);
+  if (days === 1 && arrival === null) return null;
+  return lateBy(f.returnLeg?.time, trip.drive / 2, cfg, arrival ?? 0);
+}
+
+/** Everyday classes only: someone who chose a van, a coach or a luxury car wants that one. */
+const ELECTRIC_FOR: Partial<Record<VehicleId, VehicleId>> = { sedan: "electric_sedan", suv: "electric_suv", hybrid_suv: "electric_suv" };
+const HYBRID_FOR: readonly VehicleId[] = ["sedan", "suv", "electric_sedan", "electric_suv"];
+/** West of here (degrees east) the roads out of Kigali climb: Muhanga, Huye, Karongi, Rutsiro, Rubavu, Nyungwe. The east is flat. */
+const HILLS_WEST_OF = 29.8;
+
+/**
+ * The car that suits this route better than the chosen one, or null. Closer routes
+ * (outOfTown.electricMaxKm): electric. Further, into the hills: a hybrid SUV.
+ * Only a suggestion, and only a class that is priced and seats everyone. An electric car
+ * is never suggested when it costs more than the chosen one (Lionel, 26 Dec 2026).
+ */
+export function suggestedVehicle(f: PricingFields, vehicleId: string, passengers: number, cfg: PricingConfig = DEFAULT_PRICING): { id: VehicleId; why: "electric" | "hybrid" } | null {
+  let km = 0;
+  let places: Point[] = [];
+  if (f.service === "trip") {
+    const to = f.destinationId ? getDestination(f.destinationId) : undefined;
+    if (!to || to.loop) return null;
+    km = to.km;
+    places = [to.coords];
+  } else if (usesRoad(f.service)) {
+    const points = roadPoints(f, cfg);
+    if (points) {
+      if (!f.road) return null;
+      // Half of everything the car drives is how far away the trip takes it.
+      km = f.road.city ? f.road.km : f.road.carKm / 2;
+      places = points;
+    } else if (f.service !== "hourly" || hireLeavesKigali(f, cfg)) return null;
+  } else return null;
+
+  const near = km <= cfg.outOfTown.electricMaxKm;
+  const id = near ? ELECTRIC_FOR[vehicleId as VehicleId]
+    : places.some(([, lon]) => lon < HILLS_WEST_OF) && HYBRID_FOR.includes(vehicleId as VehicleId) ? "hybrid_suv" : undefined;
+  if (!id || !isOffered(id, cfg) || passengers > getVehicle(id).maxPassengers || isRented(id, travelDates(f), cfg)) return null;
+  if (!near) return { id, why: "hybrid" };
+  const [now, electric] = [vehicleId, id].map((v) => quoteRequest(f, v, cfg)?.total);
+  return now !== undefined && electric !== undefined && electric <= now ? { id, why: "electric" } : null;
+}
+
 /** The price of a request at the rates in `cfg` (the active version on the website; today's built-in rates by default). */
 export function quoteRequest(f: PricingFields, vehicleId: string, cfg: PricingConfig = DEFAULT_PRICING): Quote | null {
-  const trip = tripFor(f);
-  return trip ? quote(trip, vehicleId, cfg) : null;
+  const planned = tripFor(f, cfg);
+  // A class without a price yet isn't for sale: never quote it as free.
+  if (!planned || !isOffered(vehicleId, cfg)) return null;
+  const late = lateDeparture(f, vehicleId, cfg) !== null;
+  const lateBack = lateReturn(f, vehicleId, cfg) !== null;
+  const trip = planned.kind === "outOfTown" ? { ...planned, late, lateBack } : planned.kind === "hourly" || planned.kind === "long" ? { ...planned, late } : planned;
+  const dates = travelDates(f, late, lateBack);
+  // Movana's rides only: Iwacu's tours and trips keep their own prices.
+  const priced = (q: Quote, days: string[]) => (usesRoad(f.service) ? withCarDays(q, vehicleId, days, cfg) : q);
+  if (trip.kind === "outOfTown" && trip.legs === 2 && trip.days > 1) {
+    // The car may stay with the customer: then every day it's away counts, not only the two rides.
+    const kept = trip.days + (lateBack ? 1 : 0);
+    const all = daysFrom(dates[0], kept);
+    const stays = quote(trip, vehicleId, holidayPricing(all, cfg));
+    if (stays.days === kept && !stays.twoRides) return priced(stays, all);
+  }
+  return priced(quote(trip, vehicleId, holidayPricing(dates, cfg)), dates);
 }
+
+/**
+ * The days the car is used: every day of a trip or tour, or the ride out and a dated ride back. Today until a date is picked.
+ * `late`, `lateBack`: the day after a late departure, or a late ride back, counts too.
+ */
+function travelDates(f: Pick<PricingFields, "service" | "days" | "startDate" | "returnTrip" | "returnLeg">, late = false, lateBack = false): string[] {
+  const start = startDay(f);
+  if (f.service === "trip" || f.service === "city_tour") return daysFrom(start, (f.days ?? 1) + (late ? 1 : 0));
+  const out = daysFrom(start, (f.service === "hourly" ? f.days ?? 1 : 1) + (late ? 1 : 0));
+  const back = f.returnTrip && f.returnLeg && Number.isFinite(Date.parse(f.returnLeg.date)) ? daysFrom(f.returnLeg.date, lateBack ? 2 : 1) : [];
+  return [...out, ...back.filter((d) => !out.includes(d))];
+}
+
+/** The day it starts; today until a date is picked. */
+const startDay = (f: Pick<PricingFields, "startDate">) => (Number.isFinite(Date.parse(f.startDate)) ? f.startDate : todayInRwanda());
+
+const daysFrom = (start: string, days: number) =>
+  Array.from({ length: Math.min(Math.max(1, days), 366) }, (_, i) => new Date(Date.parse(start) + i * 86_400_000).toISOString().slice(0, 10));
+
+/**
+ * How a ride out of Kigali counts the car's days, to tell the customer in plain words. null: its price has no days in it
+ * (Cab, airport, rides inside Kigali, and hire there that ends in time). Only explains the quote, never changes it.
+ * afterMidnight: it ends the next day, and no day is added for that.
+ */
+export type CarDaysNote = { why: "part" | "one" | "far" | "late" | "stays" | "rides" | "kept"; count: number; hours: number; afterMidnight: boolean };
+
+export function carDaysNote(f: PricingFields, q: Quote | null, cfg: PricingConfig = DEFAULT_PRICING): CarDaysNote | null {
+  if (!q || q.days === null || !usesRoad(f.service)) return null;
+  const count = Math.ceil(q.days - 1e-9);
+  if (f.service === "hourly" && q.zone === "kigali") return q.lateDay ? { why: "late", count: 1, hours: Math.round(q.hours ?? 0), afterMidnight: false } : null;
+  if (q.zone !== "outside" || !f.road) return null;
+  const away = f.returnTrip ? returnDays(f) ?? 1 : 1;
+  const extra = (q.lateDay ? 1 : 0) + (q.lateBack ? 1 : 0);
+  const why =
+    q.method === "long" && !q.withDriver ? (q.lateDay ? "late" : "kept") :
+    q.twoRides ? "rides" : away > 1 ? "stays" :
+    q.lateDay || q.lateBack ? "late" : count > 1 ? "far" : q.days < 1 - 1e-9 ? "part" : "one";
+  // When the car is back in Kigali, in hours from midnight on the first day.
+  const at = clockHours(f.returnTrip ? f.returnLeg?.time : f.time);
+  const drive = f.road.carKm / REAL_KM_PER_HOUR;
+  const end = at === null ? null : at + (f.returnTrip ? drive / 2 : Math.max(drive + cfg.outOfTown.extraHours, f.service === "hourly" ? f.hours ?? 0 : 0));
+  return { why, count: why === "late" ? extra : count, hours: Math.round(q.hours ?? 0), afterMidnight: (why === "part" || why === "one") && end !== null && end > 24 };
+}
+
+/** Does this price include the holiday car price? (Flat fares have no car price in them.) */
+export const hasHolidayPrice = (f: PricingFields, q: Quote | null, cfg: PricingConfig = DEFAULT_PRICING) =>
+  q !== null && q.breakdown.carBase > 0 && travelDates(f, q.lateDay, q.lateBack).some((d) => inHoliday(d, cfg));
 
 /* ─── checking what the browser sent ─────────────────────────────────── */
 
@@ -183,6 +425,7 @@ export function readBookingRequest(body: unknown): BookingRequest | null {
     pickup: place(r.pickup),
     stops: Array.isArray(r.stops) ? r.stops.slice(0, 10).map(place) : [],
     dropoff: r.dropoff ? place(r.dropoff) : null,
+    leavesKigali: r.leavesKigali === true,
     destination: str(r.destination),
     destinationId: r.destinationId ? str(r.destinationId, 40) : null,
     tourId: r.tourId ? str(r.tourId, 40) : null,
@@ -232,6 +475,31 @@ const SERVICE_NAMES: Record<BookingService, string> = {
 /** A package priced on the server (quotePackage in lib/cms/site-data.ts). */
 export type PackagePrice = { experienceTitle: string; packageId: string; packageTitle: string; currency: "RWF" | "USD"; total: number };
 
+/** For the team: the road, the map, and how the price was made. */
+function roadLines(r: BookingRequest, q: Quote | null, road: Road | null, unseen: boolean, holiday: boolean): (string | null)[] {
+  const n = (x: number) => Math.round(x).toLocaleString("en-US");
+  const places = [r.pickup, ...r.stops, r.dropoff].flatMap((p) => (p?.coords ? [p.coords] : []));
+  const away = road !== null && !road.city;
+  const b = q?.breakdown;
+  return [
+    r.service === "hourly" ? (r.leavesKigali ? "Leaves Kigali: yes" : "Leaves Kigali: no") : null,
+    road ? `Road: ${road.km.toFixed(1)} km, about ${Math.floor(road.minutes / 60)} h ${String(Math.round(road.minutes % 60)).padStart(2, "0")}` : null,
+    away ? `Car drives: ${n(road.carKm)} km in all, from Kigali and back${r.returnTrip ? ", per trip" : ""}` : null,
+    !q || !b ? "PRICE NOT SET: please confirm it with the customer." :
+      unseen ? `PRICE NOT SHOWN to the customer: please confirm it. Worked out at ${n(q.total)} RWF.` : null,
+    q && b && b.carBase > 0
+      ? `Price: ${q.hours ? `${q.hours} h, ` : ""}car ${n(b.carBase)} + driver ${n(b.serviceFee)} + fuel ${n(b.fuelCost)} + margin ${n(b.profit)}`
+      : null,
+    q && q.days !== null && q.zone === "outside" && usesRoad(r.service) ? `Car days counted: ${q.days < 1 ? "part of one" : Math.ceil(q.days - 1e-9)}${q.twoRides ? " (two separate rides)" : ""}.` : null,
+    q?.lateDay ? "Late departure: the car price above counts a second day of the car." : null,
+    q?.lateBack ? "Late ride back: the car price above counts one more day of the car." : null,
+    holiday ? "Holiday season: the car price above is the holiday one." : null,
+    q?.noCarExtra ? `NONE OF OUR OWN CARS FREE that day: ${n(q.noCarExtra)} RWF was added, please find another one.` : null,
+    away && getVehicle(r.vehicleId).fuel === "electric" ? "Electric car out of town: check range and charging." : null,
+    places.length > 1 ? `Map: ${mapLink(places)}` : null,
+  ];
+}
+
 const clip = (s: string, max: number) => (s.length > max ? `${s.slice(0, max - 1)}…` : s);
 
 /**
@@ -241,9 +509,16 @@ const clip = (s: string, max: number) => (s.length > max ? `${s.slice(0, max - 1
  * stops, hotel, the customer's notes) goes in the notes. A tailored trip is priced
  * by `plan`, the server's own quote of what the customer chose.
  */
-export function toBookingInput(r: BookingRequest, q: Quote | null, pkg: PackagePrice | null = null, plan: { selection: TripSelection; total: number } | null = null) {
+export function toBookingInput(
+  r: BookingRequest,
+  q: Quote | null,
+  pkg: PackagePrice | null = null,
+  plan: { selection: TripSelection; total: number } | null = null,
+  /** The measured road, and whether the customer was shown a price (if not, the team confirms it). */
+  { road = null, unseen = false, holiday = false }: { road?: Road | null; unseen?: boolean; holiday?: boolean } = {},
+) {
   const extras = [
-    `Booked on the website · ${SERVICE_NAMES[r.service]}`,
+    `Booked on the website · ${r.service === "hourly" && !r.withDriver ? "Self-drive car" : SERVICE_NAMES[r.service]}`,
     r.rideMode ? `Ride type: ${r.rideMode === "cab" ? "Cab" : "Private"}` : null,
     r.hours ? `Hours: ${r.hours}` : null,
     r.days && r.days > 1 ? `Days: ${r.days}` : null,
@@ -254,6 +529,9 @@ export function toBookingInput(r: BookingRequest, q: Quote | null, pkg: PackageP
       ? `Return: ${r.returnLeg.date || "?"} at ${r.returnLeg.time || "?"}`
       : r.returnTrip ? "Return: back to pickup" : null,
     r.hotel ? `Hotel: ${r.hotel}` : null,
+    needsVehicle(r.service) && !r.withDriver && getVehicle(r.vehicleId).selfDrive
+      ? `SELF-DRIVE: collect a refundable caution of ${SELF_DRIVE_CAUTION_RWF.toLocaleString("en-US")} RWF. It is not in the price.` : null,
+    ...(usesRoad(r.service) ? roadLines(r, q, road, unseen, holiday) : []),
     // A package priced in another currency: the team converts it when they confirm.
     pkg && pkg.currency !== "RWF" ? `Price: ${pkg.total} ${pkg.currency} (${r.guests ?? 1} guests)` : null,
     ...(plan ? tripSummaryLines(plan.selection) : []),
@@ -262,7 +540,7 @@ export function toBookingInput(r: BookingRequest, q: Quote | null, pkg: PackageP
 
   const destination =
     r.service === "city_tour" ? r.destination || "Kigali city tour" :
-    r.service === "hourly" ? "" :
+    r.service === "hourly" ? r.dropoff?.name ?? "" :
     r.service === "package" ? pkg?.experienceTitle ?? r.destination :
     r.service === "corporate" || r.service === "custom_itinerary" ? r.destination :
     r.destination;
@@ -287,16 +565,21 @@ export function toBookingInput(r: BookingRequest, q: Quote | null, pkg: PackageP
     details,
     clientName: r.clientName,
     clientPhone: r.clientPhone,
-    tripType: q?.method ?? null,
-    vehicleId: q && getVehicle(r.vehicleId).id === r.vehicleId ? r.vehicleId : "",
-    withDriver: q?.withDriver ?? true,
+    // Without a price yet, the kind of trip the customer asked for.
+    tripType: q?.method ?? (
+      r.service === "airport" ? "airport" as const :
+      r.service === "hourly" ? "hourly" as const :
+      r.service === "inter_city" ? r.rideMode ?? "cab" as const : null
+    ),
+    vehicleId: needsVehicle(r.service) && getVehicle(r.vehicleId).id === r.vehicleId ? r.vehicleId : "",
+    withDriver: q?.withDriver ?? r.withDriver,
     pickup: clip(r.pickup.name, BOOKING_LIMITS.pickup),
     destination: clip(destination, BOOKING_LIMITS.destination),
     startDate: r.startDate,
     endDate: r.endDate,
     time: r.time,
     passengers: r.service === "package" ? Math.min(r.guests ?? 1, BOOKING_LIMITS.maxPassengers) : plan ? totalGuests(plan.selection.guests) : r.passengers,
-    grandTotal: q ? q.total : plan ? plan.total : pkg && pkg.currency === "RWF" ? pkg.total : null,
+    grandTotal: q ? (unseen ? null : q.total) : plan ? plan.total : pkg && pkg.currency === "RWF" ? pkg.total : null,
     status: "pending" as const,
     notes: clip(extras.join("\n"), BOOKING_LIMITS.notes),
   };

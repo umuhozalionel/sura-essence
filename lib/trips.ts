@@ -22,7 +22,7 @@
  * Bigogwe is a farm day, not a park: its "park entry" is the partner farm's day price per guest,
  * which includes breakfast, local food, the farm's guide and its activities.
  */
-import { DEFAULT_PRICING, getDestination, getVehicle, quote, type PricingConfig, type VehicleId } from "./pricing";
+import { holidayPricing, todayInRwanda, DEFAULT_PRICING, getDestination, getVehicle, quote, type PricingConfig, type VehicleId } from "./pricing";
 
 /* ─── the rates admins edit ──────────────────────────────────────────── */
 
@@ -750,6 +750,9 @@ export function entryFeeUsd(group: GuestGroup, age: "adult" | "child", tripId: T
 export const tripKm = (rates: TripRates, tripId: TripId = "akagera") =>
   (getDestination(TRIP_RULES[tripId].destination)?.km ?? 0) * 2 + TRIP_RULES[tripId].parkKm(rates);
 
+/** The rates on a trip's date: the car costs more in the holiday season. Today until a date is picked. */
+export const tripPricing = (date: string | undefined, cfg: PricingConfig = DEFAULT_PRICING) => holidayPricing([date || todayInRwanda()], cfg);
+
 /** A car's daily rate, the part that differs most between classes. null for the safari car. */
 export function carDayRate(vehicle: TripVehicle, cfg: PricingConfig = DEFAULT_PRICING): number | null {
   const carClass = VEHICLES[vehicle].class;
@@ -758,7 +761,8 @@ export function carDayRate(vehicle: TripVehicle, cfg: PricingConfig = DEFAULT_PR
 
 /**
  * The car for the day: the Movana formula over the road there and back and the park km,
- * charged once (no outside-Kigali charge on top of the driver's fee). Safari car: its USD price.
+ * charged once (no outside-Kigali charge on top of the driver's fee), at the general profit margin,
+ * not Movana's out-of-town one. Safari car: its USD price.
  */
 export function carPrice(vehicle: TripVehicle, rates: TripRates, cfg: PricingConfig = DEFAULT_PRICING, tripId: TripId = "akagera"): number {
   const carClass = VEHICLES[vehicle].class;
@@ -766,7 +770,7 @@ export function carPrice(vehicle: TripVehicle, rates: TripRates, cfg: PricingCon
   const { carBase, serviceFee, fuelCost, profit } = quote(
     { kind: "long", zone: "outside", distanceKm: tripKm(rates, tripId), days: 1, oneWay: false, withDriver: true },
     carClass,
-    cfg,
+    { ...cfg, outOfTown: { ...cfg.outOfTown, profitMargin: cfg.profitMargin } },
   ).breakdown;
   return roundUp(carBase + serviceFee + fuelCost + profit, Math.max(1, cfg.roundTotalTo));
 }
@@ -882,7 +886,8 @@ export function activeActivities(list: readonly TripActivity[], guests: TripGues
 export const staysOvernight = (activities: readonly TripActivity[], stay = false) =>
   stay || activities.some((a) => rulesOf(a).overnight.includes(a) || rulesOf(a).needsStay.includes(a));
 
-export function quoteTrip(sel: Pick<TripSelection, "tripId" | "pkg" | "vehicle" | "guests" | "lunch" | "lunchBudget" | "breakfast" | "dinner" | "activities" | "extraStops" | "stay">, rates: TripRates, cfg: PricingConfig = DEFAULT_PRICING): TripQuote {
+export function quoteTrip(sel: Pick<TripSelection, "tripId" | "pkg" | "vehicle" | "guests" | "lunch" | "lunchBudget" | "breakfast" | "dinner" | "activities" | "extraStops" | "stay"> & { date?: string }, rates: TripRates, baseCfg: PricingConfig = DEFAULT_PRICING): TripQuote {
+  const cfg = tripPricing(sel.date, baseCfg);
   const rules = TRIP_RULES[sel.tripId];
   const paying = payingGuests(sel.guests);
   // Nothing to price until someone is coming.

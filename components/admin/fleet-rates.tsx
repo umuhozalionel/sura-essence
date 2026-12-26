@@ -2,7 +2,7 @@ import React from "react";
 import { useFormatter, useTranslations } from "next-intl";
 import { CircleCheck, Lock, Zap } from "lucide-react";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { DESTINATIONS, VEHICLES, destinationPrice, fuelPriceFor, getVehicle, type PricingConfig } from "@/lib/pricing";
+import { DESTINATIONS, VEHICLES, destinationPrice, fuelPriceFor, getVehicle, isOffered, type PricingConfig } from "@/lib/pricing";
 import { cn } from "@/lib/utils";
 import { useSiteText } from "@/components/site-text";
 import { Panel } from "./page-header";
@@ -62,6 +62,7 @@ export function VehicleRatesTable({ cfg, compare }: { cfg: PricingConfig; compar
                 <TableCell className="py-3 pl-5">
                   <p className="font-medium">{tv(`${v.id}.name`)}</p>
                   <p className="text-xs text-muted-foreground">{tv(`${v.id}.models`)}</p>
+                  {!isOffered(v.id, cfg) && <p className="text-xs font-medium text-primary">{t("notOffered")}</p>}
                 </TableCell>
                 <TableCell className="py-3 text-right tabular-nums">{v.maxPassengers}</TableCell>
                 <TableCell className="py-3 text-right font-medium tabular-nums">
@@ -136,7 +137,7 @@ export function FuelBadge({ fuel, label }: { fuel: "petrol" | "diesel"; label: s
   );
 }
 
-/** The four ways a trip is priced, in plain words (with the numbers from `cfg`). */
+/** The five ways a trip is priced, in plain words (with the numbers from `cfg`). */
 export function PricingMethods({ cfg }: { cfg: PricingConfig }) {
   const text = useSiteText("fleet", "Admin.fleet");
   const t = (key: string, vars?: Record<string, string | number>) => text(`methods.${key}`, vars);
@@ -150,7 +151,14 @@ export function PricingMethods({ cfg }: { cfg: PricingConfig }) {
         hours: cfg.hourly.hoursInRateDay, min: cfg.hourly.minBilledHours, max: cfg.hourly.maxHoursPerDay, km: cfg.hourly.kmPerHour,
       }),
     },
-    { title: t("longTitle"), body: t("longBody", { margin: format.number(cfg.profitMargin, { style: "percent", maximumFractionDigits: 2 }) }) },
+    {
+      title: t("townTitle"),
+      body: t("townBody", {
+        city: cfg.outOfTown.cityKm, taxi: cfg.outOfTown.taxiMaxKm, speed: cfg.outOfTown.roadKmPerHour, extra: cfg.outOfTown.extraHours, back: `${cfg.outOfTown.backByHour}:00`,
+        margin: format.number(cfg.outOfTown.profitMargin, { style: "percent", maximumFractionDigits: 2 }),
+      }),
+    },
+    { title: t("longTitle"), body: t("longBody", { margin: format.number(cfg.outOfTown.profitMargin, { style: "percent", maximumFractionDigits: 2 }) }) },
   ];
   return (
     <Panel title={t("title")} description={t("subtitle", { step: format.number(cfg.roundTotalTo) })}>
@@ -210,7 +218,9 @@ export function DestinationsTable({ cfg, compare }: { cfg: PricingConfig; compar
                 {d.loop ? t("kmPerDay", { km: d.km }) : `${format.number(d.km)} km`}
               </TableCell>
               <TableCell className="py-3 text-right tabular-nums">{cell(d.id, "sedan")}</TableCell>
-              <TableCell className="py-3 text-right tabular-nums">{cell(d.id, "sedan", false)}</TableCell>
+              <TableCell className="py-3 text-right tabular-nums">
+                {d.zone === "outside" ? <span className="text-xs text-muted-foreground">{t("onRequest")}</span> : cell(d.id, "sedan", false)}
+              </TableCell>
               <TableCell className="py-3 pr-5 text-right tabular-nums">{cell(d.id, "suv")}</TableCell>
             </TableRow>
           ))}

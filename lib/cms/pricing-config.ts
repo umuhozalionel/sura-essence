@@ -9,7 +9,7 @@
  * change is written to pricing_changes, so it can be undone and an old quote
  * explained. Phase one covers the existing 8 vehicle classes only (VehicleId).
  */
-import { DEFAULT_PRICING, VEHICLES, type PricingConfig } from "@/lib/pricing";
+import { DEFAULT_PRICING, VEHICLES, type PricingConfig } from "../pricing";
 
 /** What the website prices with. revision 0 = the built-in DEFAULT_PRICING (nothing saved yet, or database unreachable). */
 export type ActivePricing = { revision: number; config: PricingConfig; source: "db" | "default" };
@@ -31,15 +31,15 @@ export type PricingChange = {
   by: string | null;
 };
 
-/* ─── the 48 editable numbers ────────────────────────────────────────── */
+/* ─── the editable numbers ────────────────────────────────────────── */
 
-export type PricingUnit = "rwf" | "percent" | "km" | "kmPerLitre" | "hours" | "kmPerHour";
+export type PricingUnit = "rwf" | "percent" | "km" | "kmPerLitre" | "hours" | "kmPerHour" | "clock" | "times" | "month" | "day" | "switch";
 export type PricingField = { path: string; unit: PricingUnit; integer: boolean; min: number; max: number };
 
 const RWF_MAX = 100_000_000;
 const rwf = (path: string): PricingField => ({ path, unit: "rwf", integer: true, min: 0, max: RWF_MAX });
 
-export const PRICING_GROUPS: { id: "fuel" | "fees" | "hourly" | "economy"; fields: PricingField[] }[] = [
+export const PRICING_GROUPS: { id: "fuel" | "fees" | "hourly" | "outOfTown" | "holiday" | "economy"; fields: PricingField[] }[] = [
   { id: "fuel", fields: [rwf("fuelPricePerLitre.petrol"), rwf("fuelPricePerLitre.diesel")] },
   {
     id: "fees",
@@ -61,8 +61,31 @@ export const PRICING_GROUPS: { id: "fuel" | "fees" | "hourly" | "economy"; field
     ],
   },
   {
+    id: "outOfTown",
+    fields: [
+      { path: "outOfTown.cityKm", unit: "km", integer: false, min: 1, max: 100 },
+      { path: "outOfTown.taxiMaxKm", unit: "km", integer: false, min: 1, max: 300 },
+      { path: "outOfTown.roadKmPerHour", unit: "kmPerHour", integer: false, min: 10, max: 120 },
+      { path: "outOfTown.extraHours", unit: "hours", integer: false, min: 0, max: 12 },
+      { path: "outOfTown.backByHour", unit: "clock", integer: true, min: 12, max: 24 },
+      { path: "outOfTown.electricMaxKm", unit: "km", integer: false, min: 1, max: 300 },
+      { path: "outOfTown.profitMargin", unit: "percent", integer: false, min: 0, max: 1 },
+    ],
+  },
+  {
+    id: "holiday",
+    fields: [
+      { path: "holiday.on", unit: "switch", integer: true, min: 0, max: 1 },
+      { path: "holiday.carTimes", unit: "times", integer: false, min: 1, max: 5 },
+      { path: "holiday.fromMonth", unit: "month", integer: true, min: 1, max: 12 },
+      { path: "holiday.fromDay", unit: "day", integer: true, min: 1, max: 31 },
+      { path: "holiday.toMonth", unit: "month", integer: true, min: 1, max: 12 },
+      { path: "holiday.toDay", unit: "day", integer: true, min: 1, max: 31 },
+    ],
+  },
+  {
     id: "economy",
-    fields: (["sedan", "suv", "van", "bus"] as const).map((b) => ({ path: `kmPerLitre.${b}`, unit: "kmPerLitre" as const, integer: false, min: 0.1, max: 1000 })),
+    fields: (["sedan", "suv", "van", "bus", "hybrid"] as const).map((b) => ({ path: `kmPerLitre.${b}`, unit: "kmPerLitre" as const, integer: false, min: 0.1, max: 1000 })),
   },
 ];
 
@@ -95,6 +118,20 @@ export function setAt(cfg: PricingConfig, path: string, value: number): PricingC
   return next as unknown as PricingConfig;
 }
 
+/**
+ * A stored config with any number it doesn't have yet at its built-in value
+ * (the live document was saved before "outOfTown", "holiday" and the hybrid SUV existed).
+ */
+export const withNewNumbers = (stored: PricingConfig): PricingConfig => ({
+  ...stored,
+  kmPerLitre: { ...DEFAULT_PRICING.kmPerLitre, ...stored.kmPerLitre },
+  vehicleRates: Object.fromEntries(
+    VEHICLES.map(({ id }) => [id, { ...DEFAULT_PRICING.vehicleRates[id], ...(stored.vehicleRates as Partial<PricingConfig["vehicleRates"]> | undefined)?.[id] }]),
+  ) as PricingConfig["vehicleRates"],
+  outOfTown: { ...DEFAULT_PRICING.outOfTown, ...(stored.outOfTown as Partial<PricingConfig["outOfTown"]> | undefined) },
+  holiday: { ...DEFAULT_PRICING.holiday, ...(stored.holiday as Partial<PricingConfig["holiday"]> | undefined) },
+});
+
 /** Problem code for one value, or null. Same rules on the screen and on the server. */
 export function checkField(field: PricingField, value: unknown): string | null {
   if (typeof value !== "number" || !Number.isFinite(value)) return "number";
@@ -106,6 +143,7 @@ export function checkField(field: PricingField, value: unknown): string | null {
 /** Rules between fields, checked on the whole config after a change. */
 export function checkConfig(cfg: PricingConfig): { path: string; reason: string } | null {
   if (cfg.hourly.minBilledHours > cfg.hourly.maxHoursPerDay) return { path: "hourly.minBilledHours", reason: "aboveMax" };
+  if (cfg.outOfTown.taxiMaxKm < cfg.outOfTown.cityKm) return { path: "outOfTown.taxiMaxKm", reason: "belowCity" };
   return null;
 }
 

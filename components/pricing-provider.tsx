@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useFormatter, useTranslations } from "next-intl";
 import { DEFAULT_PRICING, type PricingConfig } from "@/lib/pricing";
 
 /**
@@ -47,7 +48,9 @@ export function PricingProvider({ value, children }: { value: Pricing; children:
       const data = (await res.json()) as { config?: PricingConfig; revision?: number };
       if (!data.config || typeof data.revision !== "number") return latest.current;
       const next = { config: data.config, revision: data.revision };
-      if (next.revision !== latest.current.revision || data.revision === 0) setPricing(next);
+      // Not only the revision: the days without a free car change without one.
+      if (JSON.stringify(next) === JSON.stringify({ config: latest.current.config, revision: latest.current.revision })) return latest.current;
+      setPricing(next);
       return next;
     } catch {
       return latest.current; // offline: keep pricing with what we have; the server re-prices anyway
@@ -74,6 +77,15 @@ export function PricingProvider({ value, children }: { value: Pricing; children:
 
 /** The live PricingConfig, to pass to quote(), destinationPrice() and quoteRequest(). */
 export const usePricing = () => useContext(PricingContext).config;
+
+/** The line that tells customers why a price is higher: "Holiday price, December 5 to January 5: …" */
+export function useHolidayNote(): string {
+  const { fromMonth, fromDay, toMonth, toDay } = usePricing().holiday;
+  const t = useTranslations("BookingForm.priceNotes");
+  const format = useFormatter();
+  const day = (month: number, d: number) => format.dateTime(new Date(Date.UTC(2024, month - 1, d)), { day: "numeric", month: "long", timeZone: "UTC" });
+  return t("holiday", { from: day(fromMonth, fromDay), to: day(toMonth, toDay) });
+}
 
 /** The revision the rates came from (0 = built-in), and a way to re-check it now. */
 export const usePricingState = () => useContext(PricingContext);

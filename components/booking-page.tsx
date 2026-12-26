@@ -1,8 +1,8 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useRef, useState } from "react";
-import BookingForm from "@/components/booking-form";
+import { useState } from "react";
+import BookingForm, { type MapRoute } from "@/components/booking-form";
 import { ArrowLeft, Car, Compass, Shield, Lock, MapPin } from "lucide-react";
 import { motion } from "framer-motion";
 import { useFormatter, useTranslations } from "next-intl";
@@ -44,42 +44,11 @@ export function BookingPage({ brand, experiences }: { brand: BookingBrand; exper
   const t = useTranslations(frame.messages);
   const format = useFormatter();
 
-  const [pickup, setPickup] = useState<[number, number] | null>(null);
-  const [dropoff, setDropoff] = useState<[number, number] | null>(null);
-  const [routeCoords, setRouteCoords] = useState<[number, number][]>([]);
-  const [distanceKm, setDistanceKm] = useState<number | null>(null);
-  const [durationMin, setDurationMin] = useState<number | null>(null);
-
-  // The latest ends, so two updates in a row (e.g. a link that sets both) see each other.
-  const ends = useRef<{ pickup: [number, number] | null; dropoff: [number, number] | null }>({ pickup: null, dropoff: null });
-  const routeRequest = useRef(0);
-
-  const handleRouteUpdate = async (type: 'pickup' | 'dropoff', coords: [number, number] | null) => {
-    ends.current[type] = coords;
-    if (type === 'pickup') setPickup(coords);
-    if (type === 'dropoff') setDropoff(coords);
-
-    const { pickup: start, dropoff: end } = ends.current;
-    const request = ++routeRequest.current;
-    setRouteCoords([]);
-    setDistanceKm(null);
-    setDurationMin(null);
-
-    if (start && end) {
-      try {
-        const res = await fetch(`https://router.project-osrm.org/route/v1/driving/${start[1]},${start[0]};${end[1]},${end[0]}?overview=full&geometries=geojson`);
-        const data = await res.json();
-        // Ignore an answer for ends that have changed since.
-        if (request !== routeRequest.current) return;
-        if (data.routes && data.routes[0]) {
-           const coords = data.routes[0].geometry.coordinates.map((c: number[]) => [c[1], c[0]] as [number, number]);
-           setRouteCoords(coords);
-           setDistanceKm(data.routes[0].distance / 1000);
-           setDurationMin(Math.round(data.routes[0].duration / 60));
-        }
-      } catch (e) { console.error("Routing failed", e); }
-    }
-  };
+  // The places and the measured road, from the form: the map never works out a road of its own.
+  const [route, setRoute] = useState<MapRoute>({ pickup: null, stops: [], dropoff: null, road: null });
+  const { road } = route;
+  const minutes = road ? Math.max(5, Math.round(road.minutes / 5) * 5) : 0;
+  const duration = minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, "0")}`;
 
   return (
     <div
@@ -110,19 +79,25 @@ export function BookingPage({ brand, experiences }: { brand: BookingBrand; exper
           
           {/* LEFT: FORM */}
           <div className="order-2 lg:order-1 h-full min-w-0 lg:border-r border-border">
-             <BookingForm onRouteUpdate={handleRouteUpdate} brand={brand} experiences={experiences} />
+             <BookingForm onRouteUpdate={setRoute} brand={brand} experiences={experiences} />
           </div>
 
           {/* RIGHT: MAP */}
           <div className="order-1 lg:order-2 relative isolate h-56 sm:h-72 lg:h-full lg:max-h-dvh lg:sticky lg:top-0 overflow-hidden rounded-t-2xl lg:rounded-none bg-muted/40">
-             <MapWidget pickupCoords={pickup} dropoffCoords={dropoff} routeCoords={routeCoords} />
+             <MapWidget pickupCoords={route.pickup} stopCoords={route.stops} dropoffCoords={route.dropoff} routeCoords={road?.line} />
              
              {/* SQUARE HUD (Clean White Box) */}
-             {(distanceKm !== null || durationMin !== null) && (
+             {/* Phones: one short line, so the road stays visible. */}
+             {road && (
+               <p className="lg:hidden absolute top-2 right-2 z-[1000] rounded-full bg-white/95 px-3 py-1.5 text-sm font-extrabold text-foreground shadow-md">
+                 {format.number(road.km, { maximumFractionDigits: 1 })} km · {duration}
+               </p>
+             )}
+             {road && (
                <motion.div 
                  initial={{ opacity: 0, x: 20 }} 
                  animate={{ opacity: 1, x: 0 }} 
-                 className="absolute top-0 right-0 z-[1000] bg-white/95 backdrop-blur-sm p-4 lg:p-8 min-w-[150px] lg:min-w-[240px] border-l border-b border-border rounded-bl-2xl"
+                 className="hidden lg:block absolute top-0 right-0 z-[1000] bg-white/95 backdrop-blur-sm p-4 lg:p-8 min-w-[150px] lg:min-w-[240px] border-l border-b border-border rounded-bl-2xl"
                >
                   <div className="flex flex-col gap-3 lg:gap-6">
                     <div>
@@ -130,7 +105,7 @@ export function BookingPage({ brand, experiences }: { brand: BookingBrand; exper
                       <div className="flex items-center gap-3">
                          <div className="w-1.5 lg:w-2 h-6 lg:h-8 rounded-full bg-primary" /> {/* Copper Accent Bar */}
                          <p className="text-2xl lg:text-4xl font-extrabold text-foreground tracking-tighter">
-                           {durationMin !== null ? `${format.number(durationMin)} min` : "—"}
+                           {duration}
                          </p>
                       </div>
                     </div>
@@ -140,9 +115,7 @@ export function BookingPage({ brand, experiences }: { brand: BookingBrand; exper
                       <div className="flex items-center gap-2">
                          <MapPin className="w-4 h-4 text-primary" />
                          <p className="text-lg font-bold text-muted-foreground">
-                           {distanceKm !== null
-                             ? `${format.number(distanceKm, { maximumFractionDigits: 1 })} km`
-                             : "—"}
+                           {`${format.number(road.km, { maximumFractionDigits: 1 })} km`}
                          </p>
                       </div>
                     </div>

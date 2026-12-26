@@ -3,7 +3,7 @@ import { useFormatter, useTranslations } from "next-intl";
 import { AlertTriangle, ArrowRight, Map as MapIcon, MessageSquareQuote, Mountain, TriangleAlert } from "lucide-react";
 import { Link } from "@/i18n/navigation";
 import {
-  VEHICLES, getVehicle, type PricingConfig,
+  VEHICLES, getVehicle, isOffered, type PricingConfig,
 } from "@/lib/pricing";
 import { BOOKING_STATUSES, type Booking, type BookingStatus } from "@/lib/types";
 import type { DbState } from "@/lib/admin-bookings";
@@ -153,7 +153,7 @@ export function StatusBreakdown({ byStatus, total }: { byStatus: Record<BookingS
 export function RatesSnapshot({ cfg }: { cfg: PricingConfig }) {
   const t = useTranslations("Admin.dashboard.rates");
   const format = useFormatter();
-  const cheapestAirport = Math.min(...VEHICLES.map((v) => getVehicle(v.id, cfg).airportRate));
+  const cheapestAirport = Math.min(...VEHICLES.filter((v) => isOffered(v.id, cfg)).map((v) => getVehicle(v.id, cfg).airportRate));
   const rows: [string, string][] = [
     [t("petrol"), t("perLitre", { amount: rwf(format, cfg.fuelPricePerLitre.petrol) })],
     [t("diesel"), t("perLitre", { amount: rwf(format, cfg.fuelPricePerLitre.diesel) })],

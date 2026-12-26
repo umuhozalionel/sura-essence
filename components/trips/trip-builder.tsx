@@ -18,10 +18,11 @@ import { useSiteContact } from "@/components/site-settings-provider";
 import { EMPTY_REQUEST, PHONE, bookingRef, saveBooking } from "@/components/booking-submit";
 import { OSMInput } from "@/components/booking-form";
 import { whatsAppHref } from "@/lib/cms/site-settings";
-import type { PricingConfig } from "@/lib/pricing";
+import { inHoliday, todayInRwanda, type PricingConfig } from "@/lib/pricing";
+import { useHolidayNote } from "@/components/pricing-provider";
 import {
   FROM_PRICE_GUESTS, GUEST_GROUPS, MAX_TRIP_GUESTS, TRIP_LEAD_HOURS, fromPrice, entryInActivities, paysInUsd, requiresActivity, tripGroups, activeActivities, activityBlock, activityConflict, activityRwf, basicLunch, carDayRate, carPrice, chargesCarEntry, dayOnly, dayPlan, hasQuotedChildren, isQuotedActivity, mealsIncluded, offersGroupContact, quickPick, tripMaxGuests, earliestTripDate, entryFee, entryFeeUsd, latestPickup, latestTripDate, lunchBudgets, lunchChoicesFor, needsParkGuide, noGuests, payingGuests, pickupMapLink, pickupTimes, startsInTime, suggestedActivity, tripActivities, tripKm,
-  quoteTrip, totalGuests, vehicleSeats, vehiclesFor,
+  quoteTrip, totalGuests, tripPricing, vehicleSeats, vehiclesFor,
   type GuestGroup, type TripId, type LunchChoice, type TripActivity, type TripGuests, type TripPackage, type TripQuote, type TripRates, type TripSelection, type TripVehicle,
 } from "@/lib/trips";
 import { downloadTripPdf } from "./trip-pdf";
@@ -204,6 +205,15 @@ export function TripBuilder({ tripId, rates, pricing, heroImage, recap = true, a
     tripId, pkg, vehicle, guests, date, pickupTime, pickupPlace: pickupPlace.trim(), pickupCoords, lunch, lunchBudget: lunch === "chosen" ? lunchBudget : 0, breakfast, dinner, guide: needsParkGuide(vehicle, tripId), activities: activeActivities(activities, guests, stay), extraStops: stops.map((x) => x.trim()).filter(Boolean).join("; "), stay,
   };
   const q = quoteTrip(selection, rates, pricing);
+  /** The car's rates on the chosen date (quoteTrip works them out itself). */
+  const carPricing = tripPricing(date, pricing);
+  /** The lowest and highest lunch budget, for the text that explains them. */
+  const lunchRange = { from: rwf(lunchBudgets(rates, tripId)[0]), to: rwf(lunchBudgets(rates, tripId).at(-1)!) };
+  const holidayText = useHolidayNote();
+  const inSeason = inHoliday(date || todayInRwanda(), pricing);
+  const seasonLine = inSeason && <p className="text-sm font-semibold text-foreground">{holidayText}</p>;
+  /** The safari car has its own price all year. */
+  const holidayNote = vehicle !== "safari" && inSeason ? holidayText : null;
   /** The total shows from the first guest on, park fees included, on every step. */
   const showTotal = payingGuests(guests) > 0;
   /** The price the PDF shows: the server's once the request is saved, the browser's until then. */
@@ -434,6 +444,7 @@ export function TripBuilder({ tripId, rates, pricing, heroImage, recap = true, a
       "",
       ...priceLines(final).map(([label, value]) => `${label}: ${value}`),
       ...quotedLines().map((l) => `${t("summary.toQuote")}: ${l}`),
+      holidayNote,
       `${final.hasQuotedItems ? t("summary.totalFrom") : t("summary.total")}: ${rwf(final.total)}`,
       foreignGuests ? `*${approx(final.total)}*` : null,
       "",
@@ -453,12 +464,12 @@ export function TripBuilder({ tripId, rates, pricing, heroImage, recap = true, a
 
   /** Each amount that adds up to the quote's total. */
   const priceLines = (quote: TripQuote): [label: string, value: string, note?: string][] => {
-    const dayRate = carDayRate(vehicle, pricing);
+    const dayRate = carDayRate(vehicle, carPricing);
     // Park fees first: they're the park's, fixed, and the part a car's price alone leaves out.
     const lines: [label: string, value: string, note?: string][] = [];
     if (!entryInActivities(tripId)) lines.push([t("included.entry"), rwf(quote.entry)]);
     lines.push([t("included.vehicle", { vehicle: t(`vehicles.${vehicle}.name`) }), rwf(quote.car), t(`vehicles.${vehicle}.priceNote`, {
-      km: format.number(tripKm(rates, tripId)), rate: rwf(dayRate ?? 0), base: rwf(carDayRate("comfort", pricing) ?? 0), usd: format.number(rates.safariCarUsd),
+      km: format.number(tripKm(rates, tripId)), rate: rwf(dayRate ?? 0), base: rwf(carDayRate("comfort", carPricing) ?? 0), usd: format.number(rates.safariCarUsd),
     })]);
     if (quote.lunch > 0) lines.push([t(`lunch.${lunch}.name`), rwf(quote.lunch)]);
     // Meals that come with the entry (Bigogwe's farm day) are shown as included, not left out.
@@ -520,6 +531,7 @@ export function TripBuilder({ tripId, rates, pricing, heroImage, recap = true, a
           <p className="text-xs font-semibold text-muted-foreground">{q.hasQuotedItems ? t("summary.perGuestFrom") : t("summary.perGuest")}</p>
           <Price value={rwf(q.perGuest)} className="text-xs font-semibold text-muted-foreground tabular-nums" />
         </div>
+        {holidayNote && <p className="mt-2 text-sm font-semibold text-foreground/80">{holidayNote}</p>}
         <p className="mt-2 text-xs text-muted-foreground">
           <span className={foreignGuests ? "text-sm font-extrabold text-foreground" : undefined}>{approx(q.total)}</span>
           {" "}({exchangeRates})
@@ -811,6 +823,7 @@ export function TripBuilder({ tripId, rates, pricing, heroImage, recap = true, a
                 <PickupMap position={pickupCoords} onPick={(spot) => void pickOnMap(spot)} />
               </div>
               <p className="text-xs text-muted-foreground">{t("dateStep.mapHint")}</p>
+              {holidayNote && seasonLine}
               <p className="text-xs text-muted-foreground">{t("dateStep.hint", { time: latestPickup(rates, tripId) })}</p>
               <p className="text-xs font-semibold text-foreground">{t("dateStep.roundTrip")}</p>
               <p className="text-xs text-muted-foreground">{t("dateStep.terrain")}</p>
@@ -823,12 +836,13 @@ export function TripBuilder({ tripId, rates, pricing, heroImage, recap = true, a
           <div className="mt-3 space-y-2" role="radiogroup" aria-label={t("steps.vehicle")}>
             <p className="text-sm text-muted-foreground">{t("vehicleStep.hint")}</p>
             <p className="text-xs font-semibold text-foreground">{t("vehicleStep.totals")}</p>
+            {seasonLine}
             {vehiclesFor(pkg, tripId).map((v) => {
               // The whole trip with this car, park fees included: never the car alone.
               const total = quoteTrip({ ...selection, vehicle: v }, rates, pricing).total;
               return (
                 <Choice key={v} selected={vehicle === v} onClick={() => setVehicle(v)} title={t(`vehicles.${v}.name`)}
-                  note={`${t(`vehicles.${v}.note`)} ${t("vehicleStep.seats", { seats: vehicleSeats(v) })} ${t("vehicleStep.carPart", { price: rwf(carPrice(v, rates, pricing, tripId)) })}`}
+                  note={`${t(`vehicles.${v}.note`)} ${t("vehicleStep.seats", { seats: vehicleSeats(v) })} ${t("vehicleStep.carPart", { price: rwf(carPrice(v, rates, carPricing, tripId)) })}`}
                   side={rwf(total)} sideNote={approx(total)} strongNote={foreignGuests} />
               );
             })}
@@ -840,7 +854,7 @@ export function TripBuilder({ tripId, rates, pricing, heroImage, recap = true, a
           <div className="mt-3 space-y-2">
             <div className="space-y-2" role="radiogroup" aria-label={t("meals.lunch")}>
               {lunchChoicesFor(pkg, tripId).map((c) => (
-                <Choice key={c} selected={lunch === c} onClick={() => setLunch(c)} title={t(`lunch.${c}.name`)} note={t(`lunch.${c}.note`)}
+                <Choice key={c} selected={lunch === c} onClick={() => setLunch(c)} title={t(`lunch.${c}.name`)} note={t(`lunch.${c}.note`, lunchRange)}
                   side={c === "none" ? undefined : c === "buffet" && basicLunch(rates, tripId) === 0 ? t("summary.included") : t("perGuestPrice", { price: rwf(c === "buffet" ? basicLunch(rates, tripId) : lunchBudget) })} />
               ))}
             </div>

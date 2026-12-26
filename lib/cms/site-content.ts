@@ -45,6 +45,8 @@ export const CONTENT_SECTIONS = {
       { key: "methods.cabBody", multiline: true, vars: ["km"] },
       { key: "methods.hourlyTitle" },
       { key: "methods.hourlyBody", multiline: true, vars: ["hours", "min", "max", "km"] },
+      { key: "methods.townTitle" },
+      { key: "methods.townBody", multiline: true, vars: ["city", "taxi", "speed", "extra", "margin"] },
       { key: "methods.longTitle" },
       { key: "methods.longBody", multiline: true, vars: ["margin"] },
     ],

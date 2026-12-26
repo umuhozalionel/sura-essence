@@ -105,89 +105,7 @@
       "humidity": "Humidity: {value}%",
       "wind": "Wind: {value} km/h"
     },
-    "clock": "{time} CAT",
-    "tabs": {
-      "cityRide": "City ride",
-      "interCity": "Inter-city",
-      "driver": "Driver hire"
-    },
-    "form": {
-      "from": "From",
-      "to": "To",
-      "destinationSite": "Destination site",
-      "duration": "Duration",
-      "departureDate": "Departure date",
-      "class": "Class",
-      "passengers": "Passenger(s)",
-      "promoCode": "Promo code",
-      "departurePlaceholder": "Departure location",
-      "destinationPlaceholder": "Destination",
-      "selectSite": "Select site…",
-      "enterCode": "Enter code",
-      "hours": "{count, plural, one {# hour} other {# hours}}",
-      "showFleet": "Show fleet",
-      "learnMore": "Learn more"
-    },
-    "passengerOptions": {
-      "oneAdult": "1 adult, 0 children",
-      "twoAdults": "2 adults, 0 children",
-      "group": "Group (3+)"
-    },
-    "vehicles": {
-      "sedan": "Standard Sedan",
-      "suv": "Comfort SUV",
-      "van": "Executive Van",
-      "bus": "Executive Bus",
-      "premium_suv": "Premium SUV",
-      "luxury_suv": "Luxury SUV",
-      "electric_sedan": "Electric Sedan",
-      "electric_suv": "Electric SUV"
-    },
-    "modes": {
-      "rideLabel": "Ride type",
-      "driverLabel": "Driver option",
-      "cab": "Cab",
-      "private": "Private",
-      "withDriver": "With driver",
-      "selfDrive": "Self-drive",
-      "cabHint": "Metered fare, driver included",
-      "privateHint": "Car and driver reserved for you, 3-hour minimum",
-      "withDriverHint": "A professional chauffeur drives you",
-      "selfDriveHint": "You drive the car yourself",
-      "chauffeurOnly": "{vehicle} is chauffeur-only",
-      "cabUnavailable": "{vehicle} is booked as a private ride"
-    },
-    "sites": {
-      "volcanoes": "Volcanoes National Park",
-      "akagera": "Akagera National Park",
-      "nyungwe": "Nyungwe Forest",
-      "rubavu": "Lake Kivu (Rubavu)",
-      "huye": "Ethnographic Museum"
-    },
-    "errors": {
-      "pickupAndDestination": "Please choose both a pickup point and a destination.",
-      "pickupAndSite": "Please choose a pickup point and a destination site.",
-      "pickup": "Please choose a pickup point."
-    },
-    "estimate": {
-      "cityTitle": "City transfer estimate",
-      "siteTitle": "Trip to {site}",
-      "driverTitle": "Driver hire ({hours, plural, one {# hour} other {# hours}})",
-      "distance": "Est. route distance",
-      "duration": "Est. duration",
-      "price": "Total",
-      "notes": {
-        "fixedFare": "Note: This is a fixed fare. Driver and fuel are included.",
-        "selfDrive": "Note: This price includes the vehicle and estimated fuel.",
-        "withDriver": "Note: This price includes the vehicle, fuel, and service fee."
-      },
-      "promo": "Promo",
-      "proceed": "Book a ride",
-      "notAvailable": "N/A",
-      "hoursMinutes": "{hours}h {minutes}m",
-      "minutes": "{minutes} mins",
-      "close": "Close"
-    }
+    "clock": "{time} CAT"
   },
   "HowItWorks": {
     "badge": "The SURA Iwacu way",
@@ -1245,7 +1163,8 @@
         "van": "Executive Van",
         "bus": "Executive Bus",
         "electric_sedan": "EV Sedan",
-        "electric_suv": "EV SUV"
+        "electric_suv": "EV SUV",
+        "hybrid_suv": "Hybrid SUV"
       },
       "priceNote": "Note: This price includes the vehicle, fuel, and service fee.",
       "bookRoute": "Book a transfer to {destination}",
@@ -2709,6 +2628,10 @@
         "label": "Driver hire"
       },
       {
+        "id": "self",
+        "label": "Self-drive"
+      },
+      {
         "id": "corporate",
         "label": "Corporate"
       },
@@ -2772,11 +2695,17 @@
         "name": "Electric SUV",
         "models": "Fully electric SUV",
         "comfort": "Eco premium"
+      },
+      "hybrid_suv": {
+        "name": "Hybrid SUV",
+        "models": "Petrol and electric SUV",
+        "comfort": "Eco comfort"
       }
     },
     "seats": "{count, plural, one {# seat} other {# seats}}",
     "chauffeurOnlyBadge": "Chauffeur only",
     "serviceGroupLabel": "Service type",
+    "cityRide": "City ride",
     "serviceTypes": [
       {
         "id": "airport",
@@ -2798,8 +2727,10 @@
       "label": "Ride type",
       "cab": "Cab",
       "private": "Private",
-      "cabHint": "Metered fare · driver included",
-      "privateHint": "Car & driver reserved · 3 h min.",
+      "cabHint": "Price by distance",
+      "privateHint": "Reserved · 3 h minimum",
+      "cabExplain": "One trip from one place to another. The price follows the distance, with the driver and fuel included. Best for short rides, up to {km} km from Kigali.",
+      "privateExplain": "A car and driver reserved for you, for at least {hours} hours. Fuel is included, and outside Kigali the driver’s way back too. Best for several stops, luggage or the countryside. Further than {km} km from Kigali, every ride is private.",
       "cabUnavailable": "The {vehicle} isn't offered as a cab, so it's booked as a private ride."
     },
     "driverMode": {
@@ -2919,10 +2850,45 @@
     "notesSection": "Special requests / notes",
     "notesPlaceholder": "Child seat, wheelchair access, bottled water, a particular route, extra privacy…",
     "totalEstimate": "Total",
+    "airportFix": {
+      "text": "You chose Airport, but neither place is the airport.",
+      "change": "Use {service} instead"
+    },
+    "area": {
+      "label": "Where is your ride?",
+      "kigali": "Inside Kigali",
+      "kigaliHint": "City and airport",
+      "country": "Countryside",
+      "countryHint": "Outside Kigali",
+      "change": "Change to {area}",
+      "wrong": {
+        "kigali": "These places are in Kigali, and you chose Countryside.",
+        "country": "One of these places is outside Kigali, and you chose Inside Kigali."
+      }
+    },
+    "carDays": {
+      "part": "This trip counts as part of one car day: about {hours} hours, with the drive back to Kigali.",
+      "one": "This trip counts as 1 car day, with the drive back to Kigali.",
+      "far": "This trip counts as {count} car days: with the drive back to Kigali, it takes about {hours} hours.",
+      "late": "{count, plural, one {One extra car day is} other {# extra car days are}} counted, because the car gets back late.",
+      "stays": "This trip counts as {count} car days: the car stays with you until the day you come back.",
+      "rides": "This trip counts as two separate rides: the car goes home after the first one and comes back for you.",
+      "afterMidnight": "It ends after midnight, but no extra day is added.",
+      "kept": "{count, plural, one {You keep the car for 1 day} other {You keep the car for # days}} and bring it back to Kigali."
+    },
     "priceNotes": {
       "fixedFare": "Note: This is a fixed fare. Driver and fuel are included.",
       "selfDrive": "Note: This price includes the vehicle and estimated fuel.",
-      "withDriver": "Note: This price includes the vehicle, fuel, and service fee."
+      "withDriver": "Note: This price includes the vehicle, fuel, and service fee.",
+      "outOfTown": "Vehicle, fuel, driver and the driver’s return to Kigali are included.",
+      "holiday": "Holiday price, {from} to {to}: cars cost more on these dates.",
+      "noCar": "Includes {extra} extra: our own cars of this type are all taken that day.",
+      "lateGone": "The car can’t be back in Kigali by {backBy}, so a second day of the car is included.",
+      "late": "The car can’t be back in Kigali by {backBy}, so a second day of the car is included. Leave by {leaveBy} and the price is {price}.",
+      "lateBack": "The ride back gets to Kigali after {backBy}, so one more day of the car is included. Start back by {leaveBy} and the price is {price}.",
+      "lateBackGone": "The ride back gets to Kigali after {backBy}, so one more day of the car is included.",
+      "lateHire": "This hire ends after {backBy}, so a second day of the car is included. Start by {leaveBy} and the price is {price}.",
+      "lateHireGone": "This hire ends after {backBy}, so a second day of the car is included."
     },
     "chooseDestination": "Choose a destination to see the price",
     "submit": "Book via WhatsApp",
@@ -2930,7 +2896,9 @@
       "searchUnavailable": "Search unavailable — please type your location manually.",
       "geolocationUnsupported": "Geolocation is not supported by your browser.",
       "reverseFailed": "Could not determine your address. Try typing it instead.",
-      "locationDenied": "Location access was denied."
+      "locationDenied": "Location access was denied.",
+      "locationFailed": "We couldn’t find your location. Type your pickup place instead.",
+      "outsideRwanda": "You seem to be outside Rwanda. Type your pickup place instead."
     },
     "currentLocation": "Current location",
     "whatsapp": {
@@ -2960,7 +2928,13 @@
       "days": "🗓️ *Days*",
       "tour": "🗺️ *Tour*",
       "returnToPickup": "Yes, back to pickup",
-      "reference": "🔖 *Reference*"
+      "reference": "🔖 *Reference*",
+      "distance": "🛣️ *Distance*",
+      "map": "🗺️ *Map*",
+      "priceByTeam": "to be confirmed by your team",
+      "serviceSelf": "Self-drive car",
+      "serviceSelfHours": "Self-drive car ({hours}h)",
+      "caution": "🔐 *Refundable caution*"
     },
     "steps": {
       "label": "Booking steps",
@@ -2976,11 +2950,20 @@
     "selectedTour": "Selected tour",
     "removeTour": "Remove the selected tour",
     "required": {
+      "time": "Choose a pickup time.",
+      "past": "This pickup time has already passed. Choose a later one.",
+      "rideArea": "Choose Inside Kigali or Countryside first.",
       "destination": "Choose a destination to continue.",
       "date": "Choose a date for your trip.",
       "name": "Add your name so we know who to expect.",
       "phone": "Add a phone or WhatsApp number so we can confirm.",
-      "phoneInvalid": "Check the phone number: digits only, with + and country code if outside Rwanda."
+      "phoneInvalid": "Check the phone number: digits only, with + and country code if outside Rwanda.",
+      "pickup": "Choose where we pick you up.",
+      "place": "Choose your place from the list, so we send the driver to the right one.",
+      "airport": "Choose the airport as your pickup or destination, or use {service}.",
+      "returnDate": "Choose your return date (on or after your travel date).",
+      "measuring": "One moment, we’re measuring the road.",
+      "confirmPlaces": "Check the places, then tick “Is this the right place?”."
     },
     "submitting": "Saving your booking…",
     "submitSaved": "Booking saved · reference {ref}. WhatsApp is opening so our team can confirm.",
@@ -3054,7 +3037,69 @@
         "submit": "Request my itinerary",
         "whatsappHeader": "🧭 *SURA Iwacu custom itinerary request*"
       }
-    }
+    },
+    "places": {
+      "inDistrict": "{name} District",
+      "near": "near {town}",
+      "which": "Which {name}?",
+      "whichHint": "Several places share this name. Check the district.",
+      "fromKigali": "about {km} km from Kigali",
+      "choose": "Choose your place from the list.",
+      "none": "No place found. Check the spelling, try the nearest town, or paste a Google plus code.",
+      "unavailable": "The place search isn’t answering right now. Try the nearest town, or send your request and we’ll confirm the price.",
+      "kinds": {
+        "town": "Town or area",
+        "hotel": "Hotel",
+        "health": "Health centre",
+        "school": "School",
+        "worship": "Place of worship",
+        "food": "Restaurant or café",
+        "airport": "Airport",
+        "transport": "Bus stop",
+        "road": "Road",
+        "shop": "Shop",
+        "park": "Park"
+      }
+    },
+    "road": "{km} km, about {time}",
+    "minutes": "{minutes} min",
+    "hoursMinutes": "{hours} h {minutes}",
+    "noPrice": {
+      "choose": "Choose your pickup and destination from the list to see the price",
+      "hirePlace": "Choose where you’re going to see the price",
+      "airport": "Choose the airport as pickup or destination, or use {service}",
+      "returnDate": "Add your travel and return dates to see the price",
+      "measuring": "Measuring the road…",
+      "team": "We’ll confirm your price on WhatsApp"
+    },
+    "electricAway": "Electric car out of town: our team will confirm the range and charging with you.",
+    "suggest": {
+      "title": "A good match for this route: {vehicle}, {price}",
+      "electric": "This is a closer, easier route, so an electric car suits it well.",
+      "hybrid": "This is a long road with hills, so a hybrid SUV suits it well.",
+      "choose": "Choose this car"
+    },
+    "askTeam": {
+      "label": "My place isn’t in the list",
+      "hint": "Send what you typed. Our team will find it and confirm your price on WhatsApp."
+    },
+    "check": {
+      "title": "Check before you send",
+      "road": "Distance",
+      "car": "Car",
+      "when": "When",
+      "question": "Is this the right place?",
+      "yes": "Yes, the places, distance and time are right."
+    },
+    "hire": {
+      "where": "Where are you going?",
+      "includedKm": "Up to {km} km of driving is included."
+    },
+    "caution": {
+      "label": "Refundable caution",
+      "hint": "Not in the total. Our team collects it when we confirm, and you get it back when you return the car."
+    },
+    "continue": "Continue booking"
   },
   "BookingConfirmation": {
     "loading": "Loading confirmation…",
@@ -3416,13 +3461,14 @@
         "service": "Service fee per day",
         "serviceHint": "In Kigali · {outside} outside Kigali",
         "margin": "Profit margin",
-        "marginHint": "On fuel and service fee only",
+        "marginHint": "On fuel and service fee, in Kigali and for Iwacu trips. Movana trips outside Kigali have their own, under Out of town.",
         "recovery": "Vehicle recovery fee",
         "recoveryHint": "Self-drive, one-way trips"
       },
       "classes": {
         "title": "Vehicle classes",
-        "subtitle": "Rates and rules for each of the 8 classes",
+        "subtitle": "Rates and rules for each class",
+        "notOffered": "Hidden: no price yet",
         "class": "Class",
         "seats": "Seats",
         "base": "Base / day",
@@ -3442,13 +3488,15 @@
         "title": "How trips are priced",
         "subtitle": "Every total is rounded up to the nearest {step} RWF",
         "airportTitle": "Airport transfer",
-        "airportBody": "A flat fare per class, driver and fuel included.",
+        "airportBody": "A flat fare per class in and around Kigali, driver and fuel included. Further away it’s priced as an out-of-town trip.",
         "cabTitle": "City cab",
         "cabBody": "A base fare covers the first {km} km, then a rate per km. Driver included, no daily fees.",
         "hourlyTitle": "Private rides & hourly hire",
         "hourlyBody": "The day rate split into {hours} hours: car and service fee per hour, at least {min} hours, and never more than one day for up to {max} hours. Fuel assumes {km} km per hour.",
-        "longTitle": "Long trips & full days",
-        "longBody": "Car × days + surcharge outside Kigali + service fee × days + fuel (at the class’s petrol or diesel price) + {margin} of fuel and service fee. One way with a driver includes the drive back; self-drive one way adds the recovery fee instead."
+        "longTitle": "Iwacu trips & Kigali tours",
+        "longBody": "Car × days + surcharge outside Kigali + service fee × days + fuel (at the class’s petrol or diesel price) + {margin} of fuel and service fee. One way with a driver includes the drive back; self-drive one way adds the recovery fee instead.",
+        "townTitle": "Out-of-town rides",
+        "townBody": "Any ride over {city} km, or outside Kigali. The car is counted from Kigali and back at {speed} km per hour, plus {extra} hours: car and outside service fee for those hours (one day at most, more past the longest hourly booking), fuel for every km, and {margin} of fuel and service fee. Cabs go up to {taxi} km, and each km after {city} counts twice. In the holiday season, if a trip, its ride back or an hourly hire ends after {back}, one more day of the car is counted (never for cabs), unless you marked one of your own as free that day."
       },
       "destinations": {
         "title": "Distances & sample prices",
@@ -3463,7 +3511,8 @@
         "zone": {
           "kigali": "Kigali",
           "outside": "Outside Kigali"
-        }
+        },
+        "onRequest": "On request"
       }
     },
     "testimonials": {
@@ -4129,6 +4178,45 @@
     "pricing": {
       "refresh": "Refresh",
       "close": "Close",
+      "carDays": {
+        "title": "Cars free each day",
+        "subtitle": "Say each day whether one of your own cars is free. Each choice saves by itself.",
+        "today": "Today",
+        "tomorrow": "Tomorrow",
+        "date": "Other day",
+        "extra": "Added when none is free",
+        "save": "Save",
+        "saved": "Saved. The website uses it now.",
+        "error": "It wasn’t saved. Check your connection and try again.",
+        "invalid": "Enter a whole number from 0 to 1,000,000.",
+        "next": "Marked days",
+        "none": "No day is marked.",
+        "scope": "Added once per booking, also when the car is away several days, but never on cabs. The holiday season doesn’t double it. Iwacu trips don’t change.",
+        "states": {
+          "ours": "Ours is free",
+          "taken": "None free",
+          "unmarked": "Not marked"
+        },
+        "effects": {
+          "ours": "Normal price. No second day for a late return.",
+          "taken": "+{extra}, except on cabs. On holiday trips that end after {back}, a second car day too.",
+          "unmarked": "Normal price. On holiday trips that end after {back}, a second car day, in case you have to rent."
+        },
+        "choose": "{vehicle}, {date}"
+      },
+      "holiday": {
+        "title": "Holiday prices",
+        "subtitle": "The car price goes up by itself between these two dates, every year. It follows the travel date, not the day of booking.",
+        "on": "On",
+        "off": "Off",
+        "from": "First day",
+        "to": "Last day",
+        "stateNow": "Active today.",
+        "stateWaiting": "Not active today: it starts by itself.",
+        "stateOff": "Switched off: customers pay the normal price all year.",
+        "example": "{vehicle} per day: {normal} normally, {holiday} in the holidays.",
+        "scope": "Only the car price changes, for Movana rides and Iwacu trips. Fuel, the driver, cab fares and airport prices stay the same. The tables on this page show normal prices."
+      },
       "vehicleClass": "Class",
       "groups": {
         "fuel": "Fuel prices",
@@ -4137,7 +4225,9 @@
         "economy": "Fuel economy",
         "cab": "City cab fares",
         "vehicles": "Vehicle class rates",
-        "rounding": "Rounding"
+        "rounding": "Rounding",
+        "outOfTown": "Out of town",
+        "holiday": "Holiday season"
       },
       "fields": {
         "fuelPricePerLitre": {
@@ -4161,7 +4251,8 @@
           "sedan": "Sedan",
           "suv": "SUV",
           "van": "Van",
-          "bus": "Bus"
+          "bus": "Bus",
+          "hybrid": "Hybrid SUV"
         },
         "cab": {
           "base": "Base fare",
@@ -4170,7 +4261,24 @@
         },
         "basePrice": "Base / day",
         "airportRate": "Airport",
-        "outsideSurcharge": "Outside Kigali"
+        "outsideSurcharge": "Outside Kigali",
+        "outOfTown": {
+          "cityKm": "City rides go up to",
+          "taxiMaxKm": "Cabs go up to",
+          "roadKmPerHour": "Driving speed out of town",
+          "extraHours": "Extra time per trip",
+          "backByHour": "Holidays: rented cars go back by",
+          "electricMaxKm": "Suggest an electric car up to (one way)",
+          "profitMargin": "Profit margin out of town"
+        },
+        "holiday": {
+          "on": "Holiday prices",
+          "carTimes": "Car price multiplied by",
+          "fromMonth": "Starts, month",
+          "fromDay": "Starts, day",
+          "toMonth": "Ends, month",
+          "toDay": "Ends, day"
+        }
       },
       "units": {
         "rwf": "RWF",
@@ -4234,13 +4342,14 @@
         "invalid": "Not valid.",
         "required": "Required.",
         "unknownKey": "Not recognised.",
-        "changedElsewhere": "Changed by someone else. The live value is shown above."
+        "changedElsewhere": "Changed by someone else. The live value is shown above.",
+        "belowCity": "Less than the city ride limit."
       },
       "editValue": "Edit {field} ({value})",
       "inKigali": "In Kigali",
       "outsideKigali": "outside Kigali",
       "more": {
-        "title": "Hourly hire, fuel economy and rounding",
+        "title": "Hourly hire, out of town, fuel economy and rounding",
         "subtitle": "Click a figure to change it. Every change is live as soon as you save."
       },
       "cabSubtitle": "Ride-hailing fares for city rides: a base that covers the first kilometres, then a rate per km.",
@@ -5601,7 +5710,7 @@
             "note": "Included on Basic: a sandwich or burger with chips and salad at the Gisakura coffee shop."
           },
           "chosen": {
-            "note": "From the Gisakura coffee shop's 10,000 RWF lunch, up to 50,000 RWF for a finer lunch. Choose how much below."
+            "note": "From the Gisakura coffee shop's {from} lunch, up to {to} for a finer lunch. Choose how much below."
           }
         },
         "included": {
@@ -5791,7 +5900,7 @@
         },
         "chosen": {
           "name": "Lunch at your budget",
-          "note": "A buffet from 20,000 RWF a guest, or a finer lunch up to 50,000 RWF. Choose how much below.",
+          "note": "A buffet from {from} a guest, or a finer lunch up to {to}. Choose how much below.",
           "budget": "Lunch budget per guest",
           "budgetHint": "The team plans the lunch to this budget."
         },
