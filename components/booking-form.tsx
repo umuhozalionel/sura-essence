@@ -8,7 +8,7 @@ import React, {
   useCallback,
 } from "react";
 import { useSearchParams } from "next/navigation";
-import { Link, useRouter } from "@/i18n/navigation";
+import { useRouter } from "@/i18n/navigation";
 import { BookingRequestForm, type RequestKind } from "@/components/booking-requests";
 import { EMPTY_REQUEST, PHONE, bookingRef, confirmationHref, saveBooking } from "@/components/booking-submit";
 import type { ReservableExperience } from "@/lib/cms/site-data";
@@ -51,8 +51,6 @@ import {
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useFormatter, useTranslations } from "next-intl";
-import { getIcon } from "@/lib/icons";
-import { optimizedBg } from "@/lib/optimized-bg";
 import {
   DESTINATIONS,
   HIRE_HOUR_OPTIONS,
@@ -74,7 +72,7 @@ import { AIRPORT_PLACE, type FoundPlace } from "@/lib/places";
 import { mapLink, type Road } from "@/lib/road";
 import { useRoad } from "@/lib/use-road";
 import {
-  areaOf, carDaysNote, isPast, nowInRwanda, hasHolidayPrice, hireLeavesKigali, lateDeparture, lateReturn, suggestedVehicle,
+  areaOf, carDaysNote, isPast, nowInRwanda, hasHolidayPrice, hireLeavesKigali, lateDeparture, lateReturn, mostPeople, smallestCarFor, suggestedVehicle,
   noPriceReason,
   quoteRequest,
   roadPoints,
@@ -93,19 +91,19 @@ import { whatsAppHref } from "@/lib/cms/site-settings";
 ───────────────────────────────────────────────────────── */
 
 /** Tabs that book a car (the booking steps); the request tabs have forms of their own (components/booking-requests.tsx). */
-type CarTabId = "city" | "hourly" | "self" | "tour" | "country";
+type CarTabId = "city" | "hourly" | "tour" | "country";
 type TabId = CarTabId | RequestKind;
 /** What the City tab offers: Airport and A to B, both transfers. */
 type CityServiceId = "airport" | "inter_city";
 type TransferServiceId = CityServiceId;
 
 /**
- * Each brand's tabs, in order. SURA Movana: rides, transfers, drivers, self-drive
- * cars and corporate requests. SURA Iwacu: Kigali tours, trips to a destination,
+ * Each brand's tabs, in order. SURA Movana: rides and transfers, car hire ("hourly":
+ * we drive you, or you drive) and corporate requests. SURA Iwacu: Kigali tours, trips to a destination,
  * experience packages and custom itineraries.
  */
 const BRAND_TABS: Record<BookingBrand, readonly TabId[]> = {
-  movana: ["city", "hourly", "self", "corporate"],
+  movana: ["city", "hourly", "corporate"],
   iwacu: ["tour", "package", "custom_itinerary"],
 };
 const isRequestTab = (tab: TabId): tab is RequestKind =>
@@ -249,13 +247,16 @@ export interface MapRoute {
   stops: Coords[];
   dropoff: Coords | null;
   road: Road | null;
+  /** The step that's open (0 to 2), and the price once there is one. */
+  step: number;
+  total: number | null;
 }
 
 interface BookingFormProps {
   /** Called with what the map should show whenever it changes. */
   onRouteUpdate?: (route: MapRoute) => void;
-  /** The home page: the trip and its price on one card, then "Continue booking" opens the full page filled in. */
-  short?: boolean;
+  /** Phones: the page's map, shown right under the places, then above "Is this the right place?". */
+  map?: React.ReactNode;
   /** Whose form: its tabs and its confirmation page. */
   brand: BookingBrand;
   /** SURA Iwacu: the experience packages that can be booked. */
@@ -266,7 +267,6 @@ interface BookingFormProps {
    CONSTANTS
 ───────────────────────────────────────────── */
 
-const SCENIC_BG = "/scenic/aerial-view.jpg";
 const LAST_STEP = 2;
 const MAX_DAYS = 30;
 
@@ -289,8 +289,8 @@ const NO_PLACE: Place = { name: "", coords: null };
 /** A blank service for a tab (and, on the City tab, a sub-service). */
 function freshService(tab: CarTabId, cityService: CityServiceId = "airport"): ServiceState {
   const schedule: Schedule = { date: "", time: "" };
-  if (tab === "hourly" || tab === "self") {
-    return { kind: "hourly", ...schedule, hours: "3", days: 1, withDriver: tab === "hourly", pickup: NO_PLACE, leavesKigali: false, dropoff: NO_PLACE };
+  if (tab === "hourly") {
+    return { kind: "hourly", ...schedule, hours: "3", days: 1, withDriver: true, pickup: NO_PLACE, leavesKigali: false, dropoff: NO_PLACE };
   }
   if (tab === "country") {
     return {
@@ -309,7 +309,7 @@ function freshService(tab: CarTabId, cityService: CityServiceId = "airport"): Se
 }
 
 function tabOf(service: ServiceState): CarTabId {
-  if (service.kind === "hourly") return service.withDriver ? "hourly" : "self";
+  if (service.kind === "hourly") return "hourly";
   if (service.kind === "trip") return "country";
   if (service.kind === "tour") return "tour";
   return "city";
@@ -318,6 +318,9 @@ function tabOf(service: ServiceState): CarTabId {
 function cityServiceOf(service: ServiceState): CityServiceId | null {
   return service.kind === "transfer" ? service.serviceType : null;
 }
+
+/** What the client picks first on Book a ride. */
+type CityRide = "airport" | CityRideMode;
 
 /** Which choice the service offers: Cab/Private, With driver/Self-drive, or neither. */
 type TripChoice = "rideMode" | "driver" | null;
@@ -385,7 +388,7 @@ function quoteFor(service: ServiceState, road: Road | null, vehicleId: string, c
      /book?tab=country&dest=musanze&vehicle=suv&driver=self
      /book?tour=gisozi&date=2026-11-02
      /book?tab=city&serviceType=inter_city&pickup=Kigali%20Heights&pickupLat=-1.95&pickupLon=30.09
-   tab          Movana: city | hourly | self (also hourly with driver=self) | corporate
+   tab          Movana: city | hourly (also "hire"; with driver=self, or tab=self: you drive) | corporate
                 Iwacu: tour | country (also "trips") | package | itinerary (also "custom")
                 A tab the other brand offers falls back on this brand's first tab.
    serviceType  airport | inter_city → City tab;  city_tour → Tour tab
@@ -410,7 +413,7 @@ type ReadableParams = { get(name: string): string | null };
 type Preset = { vehicle: VehicleChoice; service: ServiceState; site: RwandaSite | null; requestTab: RequestKind | null; area: RideArea | null };
 
 const TAB_ALIASES: Record<string, TabId> = {
-  city: "city", hourly: "hourly", self: "self", corporate: "corporate",
+  city: "city", hourly: "hourly", hire: "hourly", self: "hourly", corporate: "corporate",
   tour: "tour", tours: "tour", country: "country", trips: "country",
   package: "package", packages: "package", itinerary: "custom_itinerary", custom: "custom_itinerary",
 };
@@ -484,6 +487,8 @@ function readPreset(params: ReadableParams | null, sites: RwandaSite[], tours: T
   const driver = get("driver");
   if ((driver === "with" || driver === "self") && "withDriver" in service) {
     service.withDriver = driver === "with";
+  } else if (service.kind === "hourly" && get("tab").toLowerCase() === "self") {
+    service.withDriver = false;
   }
   const days = int("days", 1, MAX_DAYS);
   if (days && "days" in service) service.days = days;
@@ -509,7 +514,7 @@ function readPreset(params: ReadableParams | null, sites: RwandaSite[], tours: T
   }
 
   // A car that only comes with a driver can't be driven by the customer.
-  if (tabOf(service) === "self" && !getVehicle(vehicle.vehicleId).selfDrive) vehicle.vehicleId = "sedan";
+  if (service.kind === "hourly" && !service.withDriver && !getVehicle(vehicle.vehicleId).selfDrive) vehicle.vehicleId = "sedan";
 
   return { vehicle, service, site: service.kind === "trip" ? site : null, requestTab, area };
 }
@@ -523,7 +528,7 @@ const cx = {
   input:     "h-14 2xl:h-16 bg-card border border-border rounded-xl text-sm 2xl:text-base font-semibold text-foreground placeholder:text-muted-foreground placeholder:font-medium shadow-sm shadow-black/[0.02] hover:border-muted-foreground/40 focus-visible:ring-4 focus-visible:ring-primary/10 focus-visible:ring-offset-0 focus-visible:border-primary transition-all",
   iconSlot:  "absolute left-0 top-0 bottom-0 w-12 flex items-center justify-center pointer-events-none z-10",
   amber:     "text-primary",
-  amberBorder: "border-primary bg-primary/5 ring-1 ring-primary/20",
+  amberBorder: "border-primary bg-card ring-1 ring-primary",
 } as const;
 
 /* ─────────────────────────────────────────────────────────
@@ -706,17 +711,22 @@ interface ChoiceToggleProps<T extends string> {
   onChange: (value: T) => void;
   /** Shown under the toggle, e.g. why an option is switched off. */
   note?:    string | null;
+  /** Beside the label while nothing is chosen, e.g. "Choose one". */
+  prompt?:  string;
 }
 
-function ChoiceToggle<T extends string>({ label, value, options, onChange, note }: ChoiceToggleProps<T>) {
+function ChoiceToggle<T extends string>({ label, value, options, onChange, note, prompt }: ChoiceToggleProps<T>) {
   const labelId = React.useId();
   return (
     <div className="space-y-2">
-      <span id={labelId} className={`block ${cx.label}`}>{label}</span>
+      <div className="flex items-center gap-2">
+        <span id={labelId} className={cx.label}>{label}</span>
+        {value === null && prompt && <span className="rounded-full bg-secondary/20 px-2.5 py-0.5 text-sm font-extrabold text-foreground">{prompt}</span>}
+      </div>
       <div
         role="radiogroup"
         aria-labelledby={labelId}
-        className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-muted/70"
+        className={`grid ${options.length === 3 ? "grid-cols-3" : "grid-cols-2"} gap-1 p-1 rounded-xl bg-muted/70`}
       >
         {options.map((o) => {
           const selected = o.id === value;
@@ -728,14 +738,17 @@ function ChoiceToggle<T extends string>({ label, value, options, onChange, note 
               aria-checked={selected}
               disabled={o.disabled}
               onClick={() => onChange(o.id)}
-              className={`flex flex-col items-center justify-center gap-0.5 px-2 py-2.5 rounded-lg border transition-all
+              className={`flex flex-col items-center justify-center gap-0.5 px-1.5 py-2.5 rounded-lg border text-center leading-tight transition-all
                 disabled:opacity-40 disabled:cursor-not-allowed ${
                 selected
                   ? "bg-card border-primary/30 text-primary shadow-sm"
                   : `${value === null ? "border-border bg-card shadow-sm" : "border-transparent"} text-foreground/80 hover:text-foreground disabled:hover:text-foreground/80`
               }`}
             >
-              <span className="text-sm font-extrabold">{o.label}</span>
+              <span className="flex items-center gap-2 text-sm font-extrabold">
+                {value === null && <span aria-hidden="true" className="size-4 shrink-0 rounded-full border-2 border-muted-foreground/60" />}
+                {o.label}
+              </span>
               <span className={`text-sm font-semibold ${selected ? "text-primary/80" : "text-foreground/80"}`}>
                 {o.hint}
               </span>
@@ -819,7 +832,6 @@ function IconSlot({ icon: Icon }: { icon: React.ElementType }) {
  * defaults, and on load the browser swaps in the one pre-selected from the link.
  */
 export default function BookingForm(props: BookingFormProps) {
-  if (props.short) return <BookingFormView {...props} params={null} />;
   return (
     <Suspense fallback={<BookingFormView {...props} params={null} />}>
       <BookingFormFromUrl {...props} />
@@ -835,7 +847,7 @@ function BookingFormFromUrl(props: BookingFormProps) {
 
 // Saving (saveBooking), the reference and the phone rule live in components/booking-submit.ts.
 
-function BookingFormView({ onRouteUpdate, short = false, params, brand, experiences = [] }: BookingFormProps & { params: ReadableParams | null }) {
+function BookingFormView({ onRouteUpdate, map, params, brand, experiences = [] }: BookingFormProps & { params: ReadableParams | null }) {
   const contact = useSiteContact();
   const router = useRouter();
   const t = useTranslations("BookingForm");
@@ -848,7 +860,7 @@ function BookingFormView({ onRouteUpdate, short = false, params, brand, experien
 
   // This brand's tabs, in its order.
   const allTabs          = t.raw("tabs") as TabOption[];
-  const tabs             = BRAND_TABS[brand].filter((id) => !short || !isRequestTab(id)).flatMap((id) => allTabs.filter((x) => x.id === id));
+  const tabs             = BRAND_TABS[brand].flatMap((id) => allTabs.filter((x) => x.id === id));
   const vehicleLabels    = t.raw("vehicles") as Record<string, VehicleLabel>;
   const serviceTypes     = t.raw("serviceTypes") as ServiceTypeOption[];
   const luggageOptions   = t.raw("luggageOptions") as LuggageOption[];
@@ -871,7 +883,7 @@ function BookingFormView({ onRouteUpdate, short = false, params, brand, experien
   // What the link pre-selected — read once, on the first load.
   const [preset] = useState(() => readPreset(params, sites, tours, brand, pricing));
 
-  const [vehicle, setVehicle]               = useState<VehicleChoice>(preset.vehicle);
+  const [chosen, setVehicle]                = useState<VehicleChoice>(preset.vehicle);
   const [service, setService]               = useState<ServiceState>(preset.service);
   // Set while a request tab (corporate, package, custom itinerary) is open.
   const [requestTab, setRequestTab]         = useState<RequestKind | null>(preset.requestTab);
@@ -897,6 +909,7 @@ function BookingFormView({ onRouteUpdate, short = false, params, brand, experien
   const nextStopId                          = React.useRef(0);
 
   const activeTab: TabId = requestTab ?? tabOf(service);
+  const selfDriving = service.kind === "hourly" && !service.withDriver;
 
   /* ── State updates ───────────────────────────────── */
 
@@ -915,6 +928,12 @@ function BookingFormView({ onRouteUpdate, short = false, params, brand, experien
   const setCustomerField = (key: keyof CustomerDetails, value: string) =>
     setCustomer((prev) => ({ ...prev, [key]: value }));
 
+  const goToStep = (next: number) => {
+    setStep(Math.max(0, Math.min(LAST_STEP, next)));
+    // The page itself scrolls, so bring the form back into view.
+    panelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
   /** A changed place has to be looked at again before it's sent. */
   const resetChecks = () => {
     setPlacesConfirmed(false);
@@ -931,9 +950,15 @@ function BookingFormView({ onRouteUpdate, short = false, params, brand, experien
     setRequestTab(null);
     const fresh = freshService(tab);
     setService(fresh.kind === "hourly" ? { ...fresh, leavesKigali: area === "country" } : fresh);
-    if (tab === "self" && !selectedVehicle.selfDrive) chooseVehicle("sedan");
     setTripSearch("");
     resetChecks();
+  };
+
+  /** Hire a car: we drive you, or you drive. A car that only comes with a driver makes way for one the client may drive. */
+  const chooseDriving = (choice: "with" | "self") => {
+    setFormError(null);
+    patch("hourly", { withDriver: choice === "with" });
+    if (choice === "self" && !selectedVehicle.selfDrive) chooseVehicle(smallestCarFor("self", vehicle.passengers, pricing));
   };
 
   const chooseArea = (next: RideArea) => {
@@ -943,15 +968,16 @@ function BookingFormView({ onRouteUpdate, short = false, params, brand, experien
     patch("hourly", { leavesKigali: next === "country" });
   };
 
-  /** Airport and A to B share the City tab's places, date and stops; only the flight number is Airport's own. */
-  const chooseCityService = (id: CityServiceId) => {
-    if (cityServiceOf(service) === id) return;
+  /** Airport, Cab and Private share the City tab's places, date and stops; only the flight number is Airport's own. */
+  const chooseRide = (id: CityRide) => {
+    setFormError(null);
     setService((prev) =>
-      prev.kind === "transfer" ? { ...prev, serviceType: id, flightNumber: id === "airport" ? prev.flightNumber : "" } : prev
+      prev.kind !== "transfer" ? prev :
+      id === "airport" ? { ...prev, serviceType: "airport" } :
+      { ...prev, serviceType: "inter_city", rideMode: id, flightNumber: "" }
     );
   };
 
-  const selectedVehicle = getVehicle(vehicle.vehicleId);
   const vehicleName = (id: string) => vehicleLabels[id]?.name ?? id;
 
   const chooseVehicle = (id: string) => {
@@ -973,7 +999,7 @@ function BookingFormView({ onRouteUpdate, short = false, params, brand, experien
   const { road, status: roadStatus } = useRoad(requestTab ? null : points);
 
   // What the map shows. Reported to the page, which owns the map.
-  const mapRoute = useMemo<MapRoute>(() => {
+  const mapRoute = useMemo<Omit<MapRoute, "step" | "total">>(() => {
     if (requestTab) return { pickup: null, stops: [], dropoff: null, road: null };
     const to =
       service.kind === "transfer" || (service.kind === "hourly" && service.leavesKigali) ? service.dropoff.coords :
@@ -985,42 +1011,61 @@ function BookingFormView({ onRouteUpdate, short = false, params, brand, experien
       road,
     };
   }, [service, road, requestTab]);
-  useEffect(() => onRouteUpdate?.(mapRoute), [onRouteUpdate, mapRoute]);
 
-  const tripQuote = useMemo(() => quoteFor(service, road, vehicle.vehicleId, pricing), [service, road, vehicle.vehicleId, pricing]);
+  /* ── The car ─────────────────────────────────────── */
+  // A cab doesn't go beyond pricing.outOfTown.taxiMaxKm, and no coach comes as one: then the ride is private.
+  const cabTooFar  = road !== null && !road.city && !cabReaches(road.carKm, pricing);
+  const cabMax     = mostPeople("cab", pricing);
+  const cabTooFull = chosen.passengers > cabMax;
+  const rideMode: CityRideMode = service.kind !== "transfer" || cabTooFar || cabTooFull ? "private" : service.rideMode;
+  const isCab      = cityServiceOf(service) === "inter_city" && rideMode === "cab";
+  // A cab client isn't asked for a car type: the price is the smallest one that seats everyone, whatever comes
+  // (Lionel, 27 Dec 2026). The same car stands in when the chosen one is too small for the group.
+  const vehicleId = isCab || getVehicle(chosen.vehicleId).maxPassengers < chosen.passengers
+    ? smallestCarFor(isCab ? "cab" : selfDriving ? "self" : "private", chosen.passengers, pricing)
+    : chosen.vehicleId;
+  const vehicle: VehicleChoice = { vehicleId, passengers: chosen.passengers };
+  const selectedVehicle = getVehicle(vehicle.vehicleId);
+  /** For people: a cab is any car that seats them. */
+  const carText = isCab ? t("rideMode.cabCar", { count: vehicle.passengers }) : vehicleName(selectedVehicle.id);
 
-  /* ── Cab / Private and With driver / Self-drive ──── */
+  const tripQuote = useMemo(() => quoteFor(service, road, vehicleId, pricing), [service, road, vehicleId, pricing]);
+
+  /* ── With driver / Self-drive ─────────────────────── */
   const tripChoice = tripChoiceFor(service);
-  // Coach has no cab fares; Premium SUV, Luxury SUV and Coach are with-driver only.
+  // Premium SUV, Luxury SUV and Coach are with-driver only.
   // The customer's own choice is kept and comes back if they switch to a class that offers it.
-  // A cab also doesn't go beyond pricing.outOfTown.taxiMaxKm.
-  const cabTooFar        = road !== null && !road.city && !cabReaches(road.carKm, pricing);
-  const cabAllowed       = selectedVehicle.cab !== null;
   const selfDriveAllowed = selectedVehicle.selfDrive;
-  const rideMode: CityRideMode = !cabAllowed || cabTooFar ? "private" : service.kind === "transfer" ? service.rideMode : "cab";
   const withDriver       = !selfDriveAllowed || ("withDriver" in service ? service.withDriver : true);
 
   /* ── Why there's no price, when there isn't one ──── */
   const pricingFields = { ...pricingFieldsFor(service, road), withDriver };
   const isRoadService = usesRoad(pricingFields.service);
   const hireLeaves    = hireLeavesKigali(pricingFields, pricing);
-  const noPrice       = noPriceReason(pricingFields, pricing);
+  // The day and hour move the price (holidays, a car back after 23:00), so none shows before they are in: the first one seen stays.
+  const noWhen        = !service.date || (isRoadService && !service.time);
+  const unpriced      = noPriceReason(pricingFields, pricing);
+  const noPrice       = noWhen && unpriced !== "places" && unpriced !== "airport" ? "when" : unpriced;
   // Typed, but not chosen from the list.
-  const unplaced      = isRoadService && [pricingFields.pickup, ...pricingFields.stops, ...(service.kind === "transfer" || hireLeaves ? [pricingFields.dropoff] : [])]
+  const unplaced      = [pricingFields.pickup, ...pricingFields.stops, ...(service.kind === "transfer" || hireLeaves ? [pricingFields.dropoff] : [])]
     .some((p) => p && p.name.trim().length >= 3 && !p.coords);
   // Nothing the customer can do: the team sets this price.
-  const teamPrices    = (noPrice === "road" && roadStatus === "failed") || (askTeam && unplaced);
+  const teamPrices    = (noPrice === "road" && roadStatus === "failed") || (isRoadService && askTeam && unplaced);
   const outOfTown     = road !== null && !road.city;
   // The places decide the price, so an answer that doesn't match them has to be put right.
   const placesArea    = isRoadService ? areaOf(pricingFields, pricing) : null;
   const wrongArea     = area !== null && placesArea !== null && placesArea !== area;
 
   const total = noPrice || teamPrices ? null : tripQuote?.total ?? null;
+  useEffect(
+    () => onRouteUpdate?.({ ...mapRoute, step: requestTab ? 0 : step, total: requestTab ? null : total }),
+    [onRouteUpdate, mapRoute, step, total, requestTab]
+  );
   const priceMessage =
     teamPrices ? t("noPrice.team") :
     noPrice === "road" ? t("noPrice.measuring") :
     noPrice === "places" ? t(service.kind === "hourly" ? "noPrice.hirePlace" : "noPrice.choose") :
-    noPrice ? t(`noPrice.${noPrice}`, { service: serviceTypeLabel("inter_city") }) :
+    noPrice ? t(`noPrice.${noPrice}`, { service: t(`rideMode.${rideMode}`) }) :
     t("chooseDestination");
 
   /** "122 km, about 2 h 45" */
@@ -1036,7 +1081,7 @@ function BookingFormView({ onRouteUpdate, short = false, params, brand, experien
     ? priceNoteKind(tripQuote)
     : withDriver ? "withDriver" : "selfDrive";
   // A car that suits the route better, with its price. The customer decides.
-  const suggested = total === null ? null : suggestedVehicle(pricingFields, vehicle.vehicleId, vehicle.passengers, pricing);
+  const suggested = total === null || isCab ? null : suggestedVehicle(pricingFields, vehicle.vehicleId, vehicle.passengers, pricing);
   const suggestedPrice = suggested && quoteFor(service, road, suggested.id, pricing)?.total;
   // Back after hours in the holiday season keeps the car one more day: say why, and what leaving earlier costs.
   const lateText = (found: { leaveBy: string | null } | null, kind: "late" | "lateHire" | "lateBack", date: string, earlier: (time: string) => ServiceState) => {
@@ -1073,6 +1118,7 @@ function BookingFormView({ onRouteUpdate, short = false, params, brand, experien
   const areaToggle = (
     <ChoiceToggle<RideArea>
       label={t("area.label")}
+      prompt={t("area.choose")}
       value={area}
       onChange={chooseArea}
       options={[
@@ -1100,28 +1146,39 @@ function BookingFormView({ onRouteUpdate, short = false, params, brand, experien
       <p>{t("airportFix.text")}</p>
       <button
         type="button"
-        onClick={() => chooseCityService("inter_city")}
+        onClick={() => chooseRide(rideMode)}
         className="h-11 rounded-xl border border-primary bg-card px-4 font-extrabold text-primary transition-colors hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-primary/15"
       >
-        {t("airportFix.change", { service: serviceTypeLabel("inter_city") })}
+        {t("airportFix.change", { service: t(`rideMode.${rideMode}`) })}
       </button>
     </div>
   );
 
-  const rideModeToggle = (
-    <ChoiceToggle<CityRideMode>
+  const rideToggle = service.kind === "transfer" && (
+    <ChoiceToggle<CityRide>
       label={t("rideMode.label")}
-      value={rideMode}
-      onChange={(mode) => patch("transfer", { rideMode: mode })}
+      value={service.serviceType === "airport" ? "airport" : rideMode}
+      onChange={chooseRide}
       options={[
-        { id: "cab",     label: t("rideMode.cab"),     hint: t("rideMode.cabHint"), disabled: !cabAllowed || cabTooFar },
+        { id: "airport", label: serviceTypeLabel("airport"), hint: t("rideMode.airportHint") },
+        { id: "cab",     label: t("rideMode.cab"),     hint: t("rideMode.cabHint"), disabled: cabTooFar || cabTooFull },
         { id: "private", label: t("rideMode.private"), hint: t("rideMode.privateHint") },
       ]}
-      note={[
-        !cabAllowed ? t("rideMode.cabUnavailable", { vehicle: vehicleName(selectedVehicle.id) }) : null,
-        t(rideMode === "cab" ? "rideMode.cabExplain" : "rideMode.privateExplain", { km: pricing.outOfTown.taxiMaxKm, hours: pricing.hourly.minBilledHours }),
-      ].filter(Boolean).join(" ")}
+      note={cabTooFull ? t("rideMode.cabFull", { max: cabMax }) : null}
     />
+  );
+  // They chose Cab, and the places are too far for one: it's private now, so the car is theirs to choose.
+  const cabBecamePrivate = service.kind === "transfer" && service.serviceType === "inter_city" && service.rideMode === "cab" && cabTooFar && (
+    <div role="status" className="space-y-3 rounded-xl border border-secondary bg-secondary/10 px-4 py-3 text-sm font-semibold text-foreground">
+      <p>{t("rideMode.nowPrivate", { km: pricing.outOfTown.taxiMaxKm, vehicle: vehicleName(selectedVehicle.id) })}</p>
+      <button
+        type="button"
+        onClick={() => goToStep(0)}
+        className="h-11 rounded-xl border border-primary bg-card px-4 font-extrabold text-primary transition-colors hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-primary/15"
+      >
+        {t("rideMode.chooseCar")}
+      </button>
+    </div>
   );
 
   const driverToggle = (
@@ -1136,6 +1193,18 @@ function BookingFormView({ onRouteUpdate, short = false, params, brand, experien
         { id: "self", label: t("driverMode.selfDrive"),  hint: t("driverMode.selfDriveHint"), disabled: !selfDriveAllowed },
       ]}
       note={selfDriveAllowed ? null : t("driverMode.chauffeurOnly", { vehicle: vehicleName(selectedVehicle.id) })}
+    />
+  );
+
+  const hireToggle = (
+    <ChoiceToggle<"with" | "self">
+      label={t("hireMode.label")}
+      value={selfDriving ? "self" : "with"}
+      onChange={chooseDriving}
+      options={[
+        { id: "with", label: t("hireMode.with"), hint: t("hireMode.withHint") },
+        { id: "self", label: t("hireMode.self"), hint: t("hireMode.selfHint") },
+      ]}
     />
   );
 
@@ -1227,7 +1296,7 @@ function BookingFormView({ onRouteUpdate, short = false, params, brand, experien
       ref ? `${tw("reference")}: ${ref}` : null,
       "",
       `${tw("service")}: ${service}`,
-      `${tw("vehicle")}: ${vehicleName(r.vehicleId)}`,
+      `${tw("vehicle")}: ${r.rideMode === "cab" ? carText : vehicleName(r.vehicleId)}`,
       r.rideMode
         ? `${tw("rideType")}: ${t(`rideMode.${r.rideMode}`)}`
         : tripChoice === "driver"
@@ -1283,6 +1352,8 @@ function BookingFormView({ onRouteUpdate, short = false, params, brand, experien
     }
     // A name alone could be two places: only one from the list, unless the team is to work it out.
     if (isRoadService && !askTeam && (noPrice === "places" || !service.pickup.coords)) return { step: 1, key: "place" };
+    // A tour can leave its pickup empty, but one that is typed must be a real place too.
+    if (!isRoadService && !askTeam && unplaced) return { step: 1, key: "place" };
     if (wrongArea) return { step: 1, key: "rideArea" };
     if (noPrice === "airport") return { step: 1, key: "airport" };
     if (!service.date) return { step: 1, key: "date" };
@@ -1367,10 +1438,18 @@ function BookingFormView({ onRouteUpdate, short = false, params, brand, experien
   };
 
   /* ── Passenger cap from selected vehicle ─────────── */
-  const passengerMax = selectedVehicle.maxPassengers;
+  const passengerStepper = (
+    <Stepper
+      label={t("passengers")}
+      value={vehicle.passengers}
+      min={1}
+      max={isCab ? cabMax : selectedVehicle.maxPassengers}
+      onChange={(n) => setVehicle((prev) => ({ ...prev, passengers: n }))}
+    />
+  );
 
   /* ── Steps: vehicle → route & time → your details ── */
-  const stepLabels = [t("steps.vehicle"), t("steps.route"), t("steps.details")];
+  const stepLabels = [t(service.kind === "transfer" ? "steps.ride" : "steps.vehicle"), t("steps.route"), t("steps.details")];
   /** Forward only once the steps before are complete: a mistake is shown where it's made. */
   const tryStep = (next: number) => {
     const missing = next > step ? missingField() : null;
@@ -1383,11 +1462,6 @@ function BookingFormView({ onRouteUpdate, short = false, params, brand, experien
     }
     setFormError(null);
     goToStep(next);
-  };
-  const goToStep = (next: number) => {
-    setStep(Math.max(0, Math.min(LAST_STEP, next)));
-    // The page itself scrolls, so bring the form back into view.
-    panelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
   /* ── Shared field blocks ─────────────────────────── */
@@ -1447,7 +1521,7 @@ function BookingFormView({ onRouteUpdate, short = false, params, brand, experien
           ...(service.kind === "transfer" ? service.stops.filter((s) => s.name.trim()).map((s, i) => [t("stop", { number: i + 1 }), s.name]) : []),
           ...(service.kind === "transfer" || (service.kind === "hourly" && hireLeaves) ? [[t("destination"), service.dropoff.name]] : []),
           ...(road ? [[t("check.road"), roadText(road)]] : []),
-          [t("check.car"), [vehicleName(vehicle.vehicleId), tripChoice === "rideMode" ? t(`rideMode.${tripQuote ? (tripQuote.method === "cab" ? "cab" : "private") : rideMode}`) : null].filter(Boolean).join(" · ")],
+          [t("check.car"), [carText, tripChoice === "rideMode" ? t(`rideMode.${tripQuote ? (tripQuote.method === "cab" ? "cab" : "private") : rideMode}`) : null].filter(Boolean).join(" · ")],
           ...(service.kind === "hourly" ? [keepsDays(service) ? [t("days"), String(service.days)] : [t("duration"), t("hours", { count: service.hours })]] : []),
           [t("check.when"), [service.date && format.dateTime(new Date(`${service.date}T00:00:00`), { dateStyle: "medium" }), service.time].filter(Boolean).join(", ")],
           ...(service.kind === "transfer" && service.returnTrip
@@ -1465,6 +1539,7 @@ function BookingFormView({ onRouteUpdate, short = false, params, brand, experien
       {caution && <p className="mt-3 text-sm font-semibold text-foreground">{t("caution.hint")}</p>}
       {daysText && <p className="mt-3 text-sm font-semibold text-foreground">{daysText}</p>}
       {lateNote && <p className="mt-3 text-sm font-semibold text-foreground">{lateNote}</p>}
+      {step === 2 && map && <div className="mt-4">{map}</div>}
       <label className="mt-4 flex cursor-pointer items-start gap-3 border-t border-primary/20 pt-4 text-sm font-bold text-foreground">
         <input type="checkbox" checked={placesConfirmed} onChange={(e) => setPlacesConfirmed(e.target.checked)} className="mt-0.5 size-5 shrink-0 accent-primary" />
         <span>{t("check.question")}<span className="block font-semibold text-foreground/80">{t("check.yes")}</span></span>
@@ -1589,33 +1664,6 @@ function BookingFormView({ onRouteUpdate, short = false, params, brand, experien
     </TabsList>
   );
 
-  /** The City tab: Airport or A to B. */
-  const cityServicePicker = (
-    <div className="grid grid-cols-2 gap-4" role="radiogroup" aria-label={t("serviceGroupLabel")}>
-      {serviceTypes.filter((x) => x.id !== "city_tour").map(({ id, icon }) => {
-        const Ico = getIcon(icon);
-        const isSelected = cityServiceOf(service) === id;
-        return (
-          <button
-            key={id}
-            type="button"
-            role="radio"
-            aria-checked={isSelected}
-            onClick={() => chooseCityService(id as CityServiceId)}
-            className={`flex flex-col items-center justify-center p-4 border rounded-xl transition-all ${
-              isSelected
-                ? "border-primary bg-primary/5 text-primary"
-                : "border-border/80 bg-card text-muted-foreground hover:border-muted-foreground/40 hover:shadow-sm"
-            }`}
-          >
-            <Ico className="w-5 h-5 mb-2" aria-hidden="true" />
-            <span className="text-sm font-extrabold">{serviceTypeLabel(id)}</span>
-          </button>
-        );
-      })}
-    </div>
-  );
-
   /** Driver hire and Self-drive: hours, or days for a self-drive car that leaves Kigali. */
   const howLong = service.kind === "hourly" && (keepsDays(service) ? renderDays(service.days, service.date, (days) => patch("hourly", { days })) : (
     <div className="space-y-2">
@@ -1635,124 +1683,30 @@ function BookingFormView({ onRouteUpdate, short = false, params, brand, experien
     </div>
   ));
 
-  const offeredVehicles = VEHICLES.filter((v) => isOffered(v.id, pricing) && (activeTab !== "self" || v.selfDrive));
-  const cautionLine = caution && (
-    <div className="mt-2 border-t border-border pt-2 text-sm text-foreground">
-      <p className="flex items-baseline justify-between gap-4 font-extrabold"><span>{t("caution.label")}</span><span className="shrink-0">{caution}</span></p>
-      {/* The full page explains it in the last check: its price bar has to stay low on a phone. */}
-      {(short || !isRoadService) && <p className="font-semibold text-foreground/80">{t("caution.hint")}</p>}
-    </div>
+  const offeredVehicles = VEHICLES.filter((v) => isOffered(v.id, pricing));
+  /** What the price covers. Laptops: under the total. Phones: at the end of the step. */
+  const priceNotes = (priceNote || electricAway || (caution && !isRoadService)) && (
+    <>
+      {priceNote && <p>{priceNote}</p>}
+      {electricAway && <p>{t("electricAway")}</p>}
+      {/* A ride or hire explains the caution in its last check. */}
+      {caution && !isRoadService && <p>{t("caution.hint")}</p>}
+    </>
   );
   // A "missing field" note disappears as soon as the field is filled in.
   const missingNow = formError ? missingField() : null;
-  const shownError = missingNow && missingNow.step <= step ? t(`required.${missingNow.key}`, { service: serviceTypeLabel("inter_city") }) : null;
-
-  /** The full booking page, with everything chosen here already in it. */
-  const fullPageHref = () => {
-    const q = new URLSearchParams({ tab: activeTab, vehicle: vehicle.vehicleId, passengers: String(vehicle.passengers) });
-    const answered = area ?? placesArea;
-    if (answered) { q.set("area", answered); q.set("step", "route"); }
-    const put = (key: "pickup" | "dropoff", p: Place) => {
-      if (!p.name.trim()) return;
-      q.set(key, p.name);
-      if (p.coords) { q.set(`${key}Lat`, String(p.coords[0])); q.set(`${key}Lon`, String(p.coords[1])); }
-    };
-    put("pickup", service.pickup);
-    if (service.kind === "transfer" || service.kind === "hourly") put("dropoff", service.dropoff);
-    if (service.kind === "transfer") { q.set("serviceType", service.serviceType); q.set("rideMode", rideMode); }
-    if (service.kind === "hourly") { q.set("hours", service.hours); q.set("days", String(service.days)); }
-    if (service.date) q.set("date", service.date);
-    if (service.time) q.set("time", service.time);
-    return `${brand === "movana" ? "/movana/book" : "/iwacu/reserve"}?${q}`;
-  };
-
-  /* ── The home page's short version: the same fields, price and notes, on one card ── */
-  if (short) {
-    return (
-      <Tabs
-        value={activeTab}
-        onValueChange={(v) => switchTab(v as TabId)}
-        data-booking-short
-        className="@container block w-full rounded-2xl border border-border bg-card text-foreground shadow-[0_20px_50px_rgba(0,0,0,0.15)]"
-      >
-        <div className="p-4 pb-0 sm:p-5 sm:pb-0">{tabBar}</div>
-        <div className="space-y-4 p-4 sm:p-5">
-          {areaToggle}
-          {service.kind === "transfer" && cityServicePicker}
-          {pickupInput}
-          {service.kind === "transfer" || hireLeaves ? destinationInput : null}
-          {areaFix}
-          {airportFix}
-          {howLong}
-          <div className="space-y-2">
-            <Label htmlFor="bf-car" className={cx.label}>{t("check.car")}</Label>
-            <Select value={vehicle.vehicleId} onValueChange={chooseVehicle}>
-              <SelectTrigger id="bf-car" className="h-14 w-full data-[size=default]:h-14 bg-card border border-border rounded-xl text-sm font-semibold focus:ring-4 focus:ring-primary/10 focus:border-primary">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent className="rounded-xl border border-border shadow-xl shadow-black/10">
-                {offeredVehicles.map((v) => (
-                  <SelectItem key={v.id} value={v.id} className="rounded-lg font-medium text-sm">
-                    {vehicleName(v.id)} · {t("seats", { count: v.maxPassengers })}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          {tripChoice === "rideMode" && rideModeToggle}
-          {renderDateTime(service, setSchedule)}
-          {isPast(service) && <p role="alert" className="text-sm font-semibold text-destructive">{t("required.past")}</p>}
-        </div>
-        <div className="space-y-3 rounded-b-2xl border-t border-border p-4 sm:p-5" aria-live="polite">
-          <div className="flex items-baseline justify-between gap-4">
-            <span className="text-sm font-extrabold text-foreground/80">{t("totalEstimate")}</span>
-            {total === null
-              ? <span className="text-right text-sm font-bold text-foreground/80">{priceMessage}</span>
-              : <span className="text-2xl font-extrabold tracking-tighter">{format.number(total)} <span className={`text-sm ${cx.amber}`}>{t("currency")}</span></span>}
-          </div>
-          {[priceNote, daysText, lateNote, electricAway ? t("electricAway") : null].map((note, i) => note && (
-            <p key={i} className="text-sm font-semibold text-foreground/80">{note}</p>
-          ))}
-          {cautionLine}
-          <Link
-            href={fullPageHref()}
-            className="flex h-14 w-full items-center justify-center gap-3 rounded-xl bg-primary px-6 text-sm font-extrabold text-white transition-colors hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-primary/30"
-          >
-            {t("continue")} <ArrowRight className="size-4" aria-hidden="true" />
-          </Link>
-        </div>
-      </Tabs>
-    );
-  }
+  const shownError = missingNow && missingNow.step <= step ? t(`required.${missingNow.key}`, { service: t(`rideMode.${rideMode}`) }) : null;
 
   /* ── Render ───────────────────────────────────────── */
   return (
-    <div
-      ref={panelRef}
-      className="@container relative flex flex-col h-full w-full bg-cover bg-center bg-no-repeat rounded-b-2xl lg:rounded-none scroll-mt-4"
-      style={{ backgroundImage: optimizedBg(SCENIC_BG) }}
-    >
-      {/* Atmospheric overlay */}
-      <div
-        aria-hidden="true"
-        className="absolute inset-0 bg-gradient-to-br from-foreground/70 via-foreground/40 to-primary/20 z-0 rounded-b-2xl lg:rounded-none"
-      />
-      {/* Vignette */}
-      <div
-        aria-hidden="true"
-        className="absolute inset-0 z-0 rounded-b-2xl lg:rounded-none"
-        style={{ background: "radial-gradient(ellipse at center, transparent 40%, rgba(0,0,0,0.45) 100%)" }}
-      />
-
-      {/* Form panel */}
-      <div className="relative z-10 flex flex-col h-full w-full bg-white/[0.96] backdrop-blur-sm rounded-b-2xl lg:rounded-none">
+    <div ref={panelRef} className="@container flex h-full w-full flex-col scroll-mt-4">
         <Tabs
           value={activeTab}
           className="flex-1 flex flex-col min-h-0"
           onValueChange={(v) => switchTab(v as TabId)}
         >
           {/* ── Tab bar ── */}
-          <div className="px-6 sm:px-10 short:px-6 pt-6 sm:pt-8 short:pt-2 flex-shrink-0">
+          <div className="px-4 sm:px-10 short:px-6 pt-4 sm:pt-6 short:pt-2 flex-shrink-0">
             {tabBar}
           </div>
 
@@ -1762,7 +1716,7 @@ function BookingFormView({ onRouteUpdate, short = false, params, brand, experien
           ) : (
           <>
           {/* ── Step progress ── */}
-          <nav aria-label={t("steps.label")} className="px-6 sm:px-10 short:px-6 pt-5 short:pt-2 flex-shrink-0">
+          <nav aria-label={t("steps.label")} className="px-4 sm:px-10 short:px-6 pt-5 short:pt-2 flex-shrink-0">
             <ol className="grid grid-cols-3 gap-2 sm:gap-3">
               {stepLabels.map((label, i) => (
                 <li key={label}>
@@ -1779,7 +1733,7 @@ function BookingFormView({ onRouteUpdate, short = false, params, brand, experien
                       }`}
                     />
                     <span
-                      className={`mt-2 flex items-center gap-1.5 text-sm font-extrabold ${
+                      className={`mt-2 flex items-baseline gap-1.5 text-sm font-extrabold ${
                         i === step ? "text-primary" : "text-foreground/80"
                       }`}
                     >
@@ -1793,90 +1747,96 @@ function BookingFormView({ onRouteUpdate, short = false, params, brand, experien
           </nav>
 
           {/* ── Step body ── */}
-          <div className="px-6 py-8 sm:p-10 short:px-6 short:py-2 flex-1">
+          <div className="px-4 py-5 sm:p-10 short:px-6 short:py-2 flex-1">
 
             {/* ══ STEP 1 · VEHICLE ══ */}
             <div hidden={step !== 0}>
-              <div className="space-y-8 short:space-y-2">
-                {isRoadService && areaToggle}
-                {/* ══ VEHICLE SELECTOR ══ */}
-                <div className="space-y-3 short:space-y-2">
-                  <Label className={cx.label}>{t("fleetLabel")}</Label>
-                  <div className="grid grid-cols-2 @xl:grid-cols-3 @4xl:grid-cols-4 short:grid-cols-4 gap-3 short:gap-2" role="radiogroup" aria-label={t("fleetGroupLabel")}>
-                    {offeredVehicles.map((v) => {
+              <div className="space-y-6 short:space-y-2">
+                {service.kind === "hourly" ? (
+                  <div className="grid items-start gap-6 @2xl:grid-cols-2 @2xl:gap-4">{hireToggle}{areaToggle}</div>
+                ) : service.kind === "transfer" ? (
+                  <div className="grid items-start gap-6 @2xl:grid-cols-[3fr_2fr] @2xl:gap-4">{rideToggle}{areaToggle}</div>
+                ) : null}
+                {isCab && (
+                  <div className="space-y-2 rounded-xl border border-border bg-card p-4 text-sm font-medium text-foreground">
+                    <p className="font-extrabold">{t("rideMode.cabTitle")}</p>
+                    <p>{t("rideMode.cabPromise")}</p>
+                    <p>{t("rideMode.cabExplain", { km: pricing.outOfTown.taxiMaxKm })}</p>
+                  </div>
+                )}
+                {/* ══ VEHICLE SELECTOR (not for a cab: we pick the car) ══ */}
+                <div hidden={isCab} className="space-y-3 short:space-y-2">
+                  <div className="flex items-center justify-between gap-4">
+                    <Label className={cx.label}>{t("fleetLabel")}</Label>
+                    <div className="hidden w-72 short:block">{passengerStepper}</div>
+                  </div>
+                  {/* One list, divided by hairlines. Phones: only the names, and the chosen car's details open under its row. */}
+                  <div className="grid grid-cols-2 @xl:grid-cols-4 overflow-hidden rounded-xl border border-border bg-card shadow-sm shadow-black/[0.02]" role="radiogroup" aria-label={t("fleetGroupLabel")}>
+                    {offeredVehicles.map((v, i) => {
                       const isSelected = vehicle.vehicleId === v.id;
+                      const unavailable = selfDriving && !v.selfDrive;
                       const label = vehicleLabels[v.id];
+                      const seats = (
+                        <span className="flex shrink-0 items-center gap-1.5 text-sm font-bold text-foreground">
+                          <Users className="w-3 h-3" aria-hidden="true" />
+                          {t("seats", { count: v.maxPassengers })}
+                        </span>
+                      );
+                      const details = (
+                        <>
+                          <span className="block text-sm text-foreground/80 font-medium leading-tight">{label?.models}</span>
+                          <span className="block text-sm text-foreground/80 font-medium leading-tight">{t("comfort", { level: label?.comfort ?? "" })}</span>
+                          {!v.selfDrive && <span className="mt-1 short:mt-0.5 block text-sm font-extrabold leading-tight text-primary">{t("chauffeurOnlyBadge")}</span>}
+                        </>
+                      );
                       return (
-                        <button
-                          key={v.id}
-                          type="button"
-                          role="radio"
-                          aria-checked={isSelected}
-                          onClick={() => chooseVehicle(v.id)}
-                          className={`p-4 short:p-2.5 rounded-xl border text-left transition-all ${
-                            isSelected ? cx.amberBorder : "border-border/80 bg-card hover:border-muted-foreground/40 hover:shadow-sm"
-                          }`}
-                        >
-                          <div className="flex justify-between items-start mb-2">
-                            <span className={`text-sm font-extrabold ${
-                              isSelected ? cx.amber : "text-foreground"
-                            }`}>
-                              {label?.name ?? v.id}
+                        <React.Fragment key={v.id}>
+                          <button
+                            type="button"
+                            role="radio"
+                            aria-checked={isSelected}
+                            aria-describedby={isSelected ? "bf-car-details" : undefined}
+                            disabled={unavailable}
+                            onClick={() => chooseVehicle(v.id)}
+                            style={{ order: i * 2 }}
+                            className={`relative -mb-px -mr-px flex min-h-12 flex-col justify-center border-b border-r border-border px-3 py-2 text-left transition-colors @xl:justify-start @xl:p-4 short:p-2.5 focus-visible:z-10 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-inset focus-visible:ring-primary/40 disabled:cursor-not-allowed ${
+                              isSelected ? "bg-primary/[0.07] shadow-[inset_0_0_0_2px_var(--color-primary)]" : "enabled:hover:bg-muted/40"
+                            }`}
+                          >
+                            <span className={`flex w-full items-center justify-between gap-2 ${unavailable ? "opacity-50" : ""}`}>
+                              <span className="text-sm font-extrabold leading-tight text-foreground">{label?.name ?? v.id}</span>
+                              {isSelected && <CheckCircle2 className="size-4 shrink-0 text-primary" aria-hidden="true" />}
                             </span>
-                            {isSelected && (
-                              <CheckCircle2 className={`w-3.5 h-3.5 ${cx.amber}`} aria-hidden="true" />
-                            )}
-                          </div>
-                          <div className="flex items-center gap-2 text-sm font-bold text-foreground mb-1">
-                            <Users className="w-3 h-3" aria-hidden="true" />
-                            {t("seats", { count: v.maxPassengers })}
-                          </div>
-                          <p className="text-sm text-foreground/80 font-medium leading-tight">
-                            {label?.models}
-                          </p>
-                          <p className="text-sm text-foreground/80 font-medium leading-tight">
-                            {t("comfort", { level: label?.comfort ?? "" })}
-                          </p>
-                          {!v.selfDrive && (
-                            <p className={`mt-1.5 short:mt-0.5 text-sm font-extrabold ${cx.amber}`}>
-                              {t("chauffeurOnlyBadge")}
-                            </p>
+                            {unavailable && <span className="text-sm font-medium leading-tight text-foreground/80 @xl:hidden">{t("chauffeurOnlyBadge")}</span>}
+                            <span className={`mt-1.5 short:mt-1 hidden space-y-0.5 @xl:block ${unavailable ? "opacity-50" : ""}`}>{seats}{details}</span>
+                          </button>
+                          {isSelected && (
+                            <div id="bf-car-details" style={{ order: (i | 1) * 2 + 1 }} className="col-span-2 flex items-start justify-between gap-4 border-b border-border bg-primary/[0.04] px-3 py-2.5 @xl:hidden">
+                              <div>{details}</div>
+                              {seats}
+                            </div>
                           )}
-                        </button>
+                        </React.Fragment>
                       );
                     })}
                   </div>
                 </div>
 
                 {/* ══ PASSENGERS ══ */}
-                <div className="grid grid-cols-2 gap-4">
-                  <Stepper
-                    label={t("passengers")}
-                    value={vehicle.passengers}
-                    min={1}
-                    max={passengerMax}
-                    onChange={(n) => setVehicle((prev) => ({ ...prev, passengers: n }))}
-                  />
-                </div>
+                <div className={`grid gap-4 @sm:grid-cols-2 ${isCab ? "" : "short:hidden"}`}>{passengerStepper}</div>
               </div>
             </div>
 
             {/* ══ STEP 2 · ROUTE & TIME ══ */}
-            {/* Steps stay mounted when hidden, so typed places are kept when going back. */}
+            {/* Steps stay mounted when hidden, so typed places are kept when going back. Tablets keep one column, for a wide map. */}
             <div hidden={step !== 1}>
-              <div className="grid gap-8 @3xl:grid-cols-2 @3xl:gap-10 items-start">
+              <div className="grid gap-8 lg:@3xl:grid-cols-2 lg:@3xl:gap-10 items-start">
                 <div className="space-y-6">
                   {/* ══ CITY TAB (Airport · A to B) and TOUR TAB ══ */}
                   <div className="space-y-6" hidden={activeTab !== "city" && activeTab !== "tour"}>
                     {(service.kind === "transfer" || service.kind === "tour") && (
                       <>
-                        {/* Service type selector: Airport or A to B */}
-                        {service.kind === "transfer" && (
-                          cityServicePicker
-                        )}
-
-                        {/* A to B: Cab or Private · Tour: with a driver or self-drive */}
-                        {tripChoice === "rideMode" && rideModeToggle}
+                        {/* Tour: with a driver or self-drive (a ride's type was chosen in step 1) */}
                         {tripChoice === "driver" && driverToggle}
 
                         {/* Tour picked on the Tours page */}
@@ -1901,6 +1861,7 @@ function BookingFormView({ onRouteUpdate, short = false, params, brand, experien
                         )}
 
                         {pickupInput}
+                        {service.kind === "tour" && askTeamBox}
 
                         {service.kind === "transfer" && (
                           <>
@@ -1929,6 +1890,7 @@ function BookingFormView({ onRouteUpdate, short = false, params, brand, experien
                             ))}
 
                             {destinationInput}
+                            {cabBecamePrivate}
                             {areaFix}
                             {airportFix}
                             {askTeamBox}
@@ -1971,8 +1933,10 @@ function BookingFormView({ onRouteUpdate, short = false, params, brand, experien
                     )}
                   </div>
 
-                  {/* ══ DRIVER HIRE and SELF-DRIVE TABS ══ */}
-                  <TabsContent value={activeTab === "self" ? "self" : "hourly"} className="space-y-6 mt-0">
+                  {!isHourly && map}
+
+                  {/* ══ HIRE A CAR TAB: with our driver, or self-drive ══ */}
+                  <TabsContent value="hourly" className="space-y-6 mt-0">
                     {service.kind === "hourly" && (
                       <>
                         {pickupInput}
@@ -1984,6 +1948,7 @@ function BookingFormView({ onRouteUpdate, short = false, params, brand, experien
                         )}
                         {areaFix}
                         {askTeamBox}
+                        {step < 2 && map}
                         {howLong}
                       </>
                     )}
@@ -2114,6 +2079,13 @@ function BookingFormView({ onRouteUpdate, short = false, params, brand, experien
                     </div>
                   )}
 
+                  {/* What Private means. A cab said so in step 1. */}
+                  {tripChoice === "rideMode" && !isCab && (
+                    <p className="text-sm font-semibold text-foreground/80">
+                      {t("rideMode.privateExplain", { km: pricing.outOfTown.taxiMaxKm, hours: pricing.hourly.minBilledHours })}
+                    </p>
+                  )}
+
                   {daysText && <p className="rounded-xl bg-muted/60 px-4 py-3 text-sm font-semibold text-foreground" aria-live="polite">{daysText}</p>}
 
                   {/* Trips: the car brings the customer back at the end */}
@@ -2203,19 +2175,20 @@ function BookingFormView({ onRouteUpdate, short = false, params, brand, experien
               </div>
             </div>
 
+            {priceNotes && <div className="mt-6 space-y-2 border-t border-border pt-4 text-sm font-semibold text-foreground/80 @xl:hidden">{priceNotes}</div>}
           </div>{/* end step body */}
 
           {/* ── Footer: price + step controls (sticks to the bottom of the screen) ── */}
-          <div className="sticky bottom-0 z-20 px-6 py-5 sm:px-10 sm:py-4 short:px-6 short:py-2 border-t border-border bg-background/95 backdrop-blur-sm flex-shrink-0 rounded-b-2xl lg:rounded-none">
-            <div className="flex flex-col gap-4 @xl:flex-row @xl:items-center @xl:gap-6 @2xl:gap-8">
+          <div className="sticky bottom-0 z-20 px-4 py-3 sm:px-10 sm:py-4 short:px-6 short:py-2 border-t border-border bg-background/95 backdrop-blur-sm flex-shrink-0">
+            <div className="flex flex-col gap-2.5 @xl:flex-row @xl:items-center @xl:gap-6 @2xl:gap-8">
               {/* Grand total only — the cost make-up is never shown to customers */}
               <div className="flex-1 min-w-0">
                 <div className="flex justify-between items-end gap-4 @xl:flex-col @xl:items-start @xl:gap-0 @2xl:flex-row @2xl:justify-start @2xl:items-baseline @2xl:gap-4">
-                  <span className="text-sm font-extrabold text-foreground/80">
+                  <span className={`text-sm font-extrabold text-foreground/80 ${total === null ? "sr-only @xl:not-sr-only" : ""}`}>
                     {t("totalEstimate")}
                   </span>
                   {total === null ? (
-                    <span className="text-sm font-bold text-foreground/80 text-right @xl:text-left max-w-[60%] @xl:max-w-none">
+                    <span className="text-sm font-bold text-foreground/80">
                       {priceMessage}
                     </span>
                   ) : (
@@ -2225,9 +2198,12 @@ function BookingFormView({ onRouteUpdate, short = false, params, brand, experien
                     </span>
                   )}
                 </div>
-                {priceNote && <p className="mt-1 text-sm font-semibold text-foreground/80 text-right @xl:text-left">{priceNote}</p>}
-                {electricAway && <p className="mt-1 text-sm font-semibold text-foreground/80 text-right @xl:text-left">{t("electricAway")}</p>}
-                {cautionLine}
+                {priceNotes && <div className="mt-1 hidden space-y-1 text-sm font-semibold leading-snug text-foreground/80 @xl:block">{priceNotes}</div>}
+                {caution && (
+                  <p className="mt-1 flex items-baseline justify-between gap-4 text-sm font-extrabold text-foreground @xl:justify-start @xl:gap-2">
+                    <span>{t("caution.label")}</span><span className="shrink-0">{caution}</span>
+                  </p>
+                )}
               </div>
 
               <div className="flex gap-3 @xl:flex-shrink-0">
@@ -2292,7 +2268,6 @@ function BookingFormView({ onRouteUpdate, short = false, params, brand, experien
           )}
 
         </Tabs>
-      </div>
     </div>
   );
 }

@@ -1,9 +1,10 @@
-import { describe, expect, it } from "vitest";
-import { areaOf, carDaysNote, isPast, hasHolidayPrice, lateDeparture, lateReturn, noPriceReason, suggestedVehicle, quoteRequest, readBookingRequest, roadPoints, toBookingInput, type PricingFields } from "./booking-request";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { areaOf, carDaysNote, isPast, hasHolidayPrice, lateDeparture, lateReturn, mostPeople, noPriceReason, smallestCarFor, suggestedVehicle, quoteRequest, readBookingRequest, roadPoints, toBookingInput, type PricingFields } from "./booking-request";
 import { parseBooking } from "./bookings";
 import { checkConfig, withNewNumbers } from "./cms/pricing-config";
 import { DEFAULT_PRICING, destinationPrice, getDestination, inHoliday, isOffered, quote, type PricingConfig } from "./pricing";
-import { plusCodePoints, sharedName, type FoundPlace } from "./places";
+import list from "./rwanda-places.json";
+import { arrangePlaces, plusCodePoints, searchPlaces, sharedName, type PhotonFeature, type FoundPlace } from "./places";
 import { DEFAULT_TRIP_RATES, carPrice, noGuests, quoteTrip } from "./trips";
 import { KIGALI, KIGALI_AIRPORT, buildRoad, inKigali, parseRoadKey, savedKm, wayBack, type Point } from "./road";
 
@@ -27,6 +28,17 @@ function ride(km: number, patch: Partial<PricingFields> = {}, backKm: number | n
   };
 }
 const total = (f: PricingFields, v = "sedan", cfg?: PricingConfig) => quoteRequest(f, v, cfg)?.total ?? null;
+
+describe("Movana home: the car a choice starts with", () => {
+  it("is the smallest, cheapest class that seats everyone", () => {
+    expect([1, 4, 5, 6, 7, 10].map((n) => smallestCarFor("cab", n))).toEqual(["sedan", "sedan", "suv", "suv", "van", "van"]);
+    expect(smallestCarFor("private", 11)).toBe("bus");
+    expect(smallestCarFor("self", 5)).toBe("suv");
+  });
+  it("no coach as a cab or without a driver", () => {
+    expect((["airport", "cab", "private", "hourly", "self"] as const).map((n) => mostPeople(n))).toEqual([40, 10, 40, 40, 10]);
+  });
+});
 
 describe("Movana: one way out of town", () => {
   it.each([
@@ -53,6 +65,11 @@ describe("Movana: one way out of town", () => {
     expect(f.road?.carKm).toBe(304);
     expect(total(f)!).toBeGreaterThan(195_000);
     expect(wayBack([MUSANZE, RUBAVU])).toEqual([RUBAVU, KIGALI, MUSANZE]);
+    // Kayonza to Rubavu, as measured on 27 December 2026: allowed, "country", and dearer than Kigali to Rubavu (202,300).
+    const k = ride(221.5, { pickup: place([-1.9, 30.5]), dropoff: place(RUBAVU) }, 221.5);
+    expect(areaOf(k)).toBe("country");
+    expect(noPriceReason(k)).toBe(null);
+    expect(total(k)).toBe(247_200);
     // A short hop there isn't a city ride either.
     expect(ride(10, { pickup: place(MUSANZE), dropoff: place([-1.47, 29.6]) }, 190).road?.city).toBe(false);
   });
@@ -497,6 +514,103 @@ describe("places", () => {
     const p = (district: string): FoundPlace => ({ name: "Mushubati", district, near: "Muhanga", kind: "town", coords: MUHANGA });
     expect(sharedName([p("Muhanga"), p("Rutsiro")])).toBe("Mushubati");
     expect(sharedName([p("Rutsiro"), p("Rutsiro")])).toBeNull();
+    // Kabarore was typed: two places called Kabare further down are not the question.
+    expect(sharedName([{ ...p("Gatsibo"), name: "Kabarore" }, p("Kayonza"), p("Rubavu")])).toBeNull();
+  });
+  describe("places that share a name", () => {
+    const f = (name: string, osm: string, county: string | undefined, city: string | undefined, lat: number, lon: number, countrycode = "RW"): PhotonFeature => {
+      const [osm_key, osm_value] = osm.split("/");
+      return { properties: { name, osm_key, osm_value, county, city, countrycode }, geometry: { coordinates: [lon, lat] } };
+    };
+    const names = (q: string, list: PhotonFeature[]) => arrangePlaces(q, list).map((p) => [p.name, p.sector, p.district ?? `near ${p.near}`].filter(Boolean).join(", "));
+    const hill = f("Mushubati", "natural/peak", "Muhanga District", "Nyamabuye", -2.096, 29.709);
+    const sector = f("Mushubati", "boundary/administrative", "Rutsiro District", undefined, -1.995, 29.413);
+
+    it("offers the area the map only knows as a hill, never a stream", () => {
+      const list = arrangePlaces("Mushubati", [sector, hill, f("Mushubati", "waterway/stream", "Huye District", "Ngoma", -2.6, 29.7)]);
+      expect(list.map((p) => p.district)).toEqual(["Rutsiro", "Muhanga"]);
+      expect(sharedName(list)).toBe("Mushubati");
+    });
+    it("leaves the hill out when the district has a real place of that name, or another name was typed", () => {
+      expect(names("Mushubati", [hill, f("Mushubati", "place/village", "Muhanga District", "Nyamabuye", -2.05, 29.7)])).toEqual(["Mushubati, Muhanga"]);
+      expect(names("Mushu", [hill, sector])).toEqual(["Mushubati, Rutsiro"]);
+    });
+    it("puts the district they typed first", () => {
+      expect(names("Mushubati, Muhanga", [sector, hill])[0]).toBe("Mushubati, Muhanga");
+      expect(names("mushubati rutsiro district", [hill, sector])[0]).toBe("Mushubati, Rutsiro");
+    });
+    it("shows both when one district has two, with their sectors", () => {
+      const school = (city: string, lon: number) => f("Remera Primary School", "amenity/school", "Rutsiro District", city, -1.9, lon);
+      const list = arrangePlaces("Remera Primary School", [school("Rusebeya", 29.466), school("Boneza", 29.3), school("Boneza", 29.301), f("Remera", "place/town", "Ngoma District", undefined, -2.085, 30.558)]);
+      expect(list.map((p) => p.sector)).toEqual(["Rusebeya", "Boneza", undefined]);
+      expect(sharedName(list)).toBe("Remera Primary School");
+    });
+    it("never cuts off a district, and leaves out the neighbours", () => {
+      const districts = ["Gatsibo", "Ngoma", "Nyaruguru", "Gakenke", "Kamonyi", "Gisagara", "Rutsiro", "Huye"];
+      const list = districts.map((d, i) => f("Remera", "place/village", `${d} District`, undefined, -1.6 - i * 0.1, 29.7));
+      const abroad = f("Remera", "place/village", "Cyanika", undefined, -1.3, 29.74, "UG");
+      expect(arrangePlaces("Remera", [abroad, ...list]).map((p) => p.district)).toEqual(districts);
+    });
+  });
+  describe("our own list", () => {
+    const find = (q: string) => searchPlaces(q, new AbortController().signal);
+    const says = async (q: string) => (await find(q)).map((p) => `${p.name}, ${p.district}`);
+    beforeEach(() => { vi.stubGlobal("fetch", () => Promise.reject(new Error("down"))); });
+    afterEach(() => { vi.unstubAllGlobals(); });
+
+    it("finds places in all 30 districts with the shared search down", async () => {
+      const districts = [..."Nyarugenge Gasabo Kicukiro Nyagatare Gatsibo Kayonza Kirehe Ngoma Bugesera Rwamagana Rulindo Gakenke Musanze Burera Gicumbi".split(" "),
+        ..."Karongi Rutsiro Rubavu Nyabihu Ngororero Rusizi Nyamasheke Kamonyi Muhanga Ruhango Nyanza Huye Gisagara Nyamagabe Nyaruguru".split(" ")];
+      const inList = new Set(list.areas.map((x) => x.split("|")[0]));
+      expect([...inList].sort()).toEqual([...districts].sort());
+      for (const d of districts) expect((await find(d)).length, d).toBeGreaterThan(0);
+    });
+    it("shows every place of that name, each with its district", async () => {
+      expect((await says("Mushubati")).slice(0, 2).sort()).toEqual(["Mushubati, Muhanga", "Mushubati, Rutsiro"]);
+      expect((await says("Mushubati Muhanga"))[0]).toBe("Mushubati, Muhanga");
+      expect(sharedName(await find("Murambi"))).toBe("Murambi");
+    });
+    it("never offers a town that only sounds similar", async () => {
+      const gatare = await find("Gatare");
+      expect(gatare.length).toBeGreaterThan(0);
+      expect(gatare.some((p) => p.name === "Nyagatare")).toBe(false);
+    });
+    it("answers a district's name with places inside it", async () => {
+      const rutsiro = await find("Rutsiro");
+      expect(rutsiro.length).toBeGreaterThan(3);
+      expect(rutsiro.every((p) => p.district === "Rutsiro")).toBe(true);
+    });
+    it("knows a town by its old name", async () => {
+      expect(await says("Butare")).toContain("Huye, Huye");
+    });
+    it("says so when neither source can tell", async () => {
+      await expect(find("Zzyzx")).rejects.toThrow("down");
+    });
+    it("keeps one pin for a place, whether the shared search answers or not", async () => {
+      const pin = async () => (await find("Mushubati")).find((p) => p.district === "Rutsiro")!.coords;
+      const alone = await pin();
+      vi.stubGlobal("fetch", async () => Response.json({ features: [{ properties: { name: "Mushubati", osm_key: "boundary", osm_value: "administrative", county: "Rutsiro District", countrycode: "RW" }, geometry: { coordinates: [29.4128, -1.9946] } }] }));
+      expect(await pin()).toEqual(alone);
+    });
+    it("never brings back a pin that was checked and found wrong", async () => {
+      const [name, lat, lon] = list.wrong[0] as [string, number, number];
+      vi.stubGlobal("fetch", async () => Response.json({ features: [{ properties: { name, osm_key: "amenity", osm_value: "hospital", countrycode: "RW" }, geometry: { coordinates: [lon, lat] } }] }));
+      for (const p of await find(name)) expect(p.coords).not.toEqual([lat, lon]);
+    });
+    it("takes a misspelling, but not another place of the same kind", async () => {
+      const f = (name: string, value: string) => ({ properties: { name, osm_key: "amenity", osm_value: value, county: "Rusizi District", countrycode: "RW" }, geometry: { coordinates: [28.95, -2.45] } });
+      vi.stubGlobal("fetch", async () => Response.json({ features: [f("Gasheke Health Post", "clinic"), f("Zuzuvumba", "bar")] }));
+      expect(await find("Gihundwe Health Centre")).toEqual([]);
+      expect((await find("Zuzuvunba")).map((p) => p.name)).toEqual(["Zuzuvumba"]);
+      // Misspelled, and the shared search only knows one of the two.
+      vi.stubGlobal("fetch", async () => Response.json({ features: [f("Mushubati", "place_of_worship")] }));
+      expect((await says("Mushubatti")).slice(0, 2).sort()).toEqual(["Mushubati, Muhanga", "Mushubati, Rutsiro"]);
+    });
+    it("adds what the shared search knows, without showing a place twice", async () => {
+      const f = (name: string, lat: number, lon: number) => ({ properties: { name, osm_key: "place", osm_value: "village", countrycode: "RW" }, geometry: { coordinates: [lon, lat] } });
+      vi.stubGlobal("fetch", async () => Response.json({ features: [f("Batsinda", -1.9055, 30.0799), f("Batsinda", -2.6, 29.74)] }));
+      expect(await says("Batsinda")).toEqual(["Batsinda, Gasabo", "Batsinda, Huye", ...(await says("Batsinda")).slice(2)]);
+    });
   });
   it("only measures roads in Rwanda", () => {
     expect(parseRoadKey("-1.94,30.06;-2.08,29.75")).toHaveLength(2);

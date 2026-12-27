@@ -45,10 +45,11 @@ export function usePlaceSearch(query: string, active: boolean): PlaceSearch {
 export function usePlaceName() {
   const t = useTranslations("BookingForm.places");
   const where = useCallback(
-    (p: Pick<FoundPlace, "district" | "near">) => (p.district ? t("inDistrict", { name: p.district }) : t("near", { town: p.near })),
+    (p: Pick<FoundPlace, "district" | "near" | "sector">) =>
+      [p.sector, p.district ? t("inDistrict", { name: p.district }) : t("near", { town: p.near })].filter(Boolean).join(", "),
     [t],
   );
-  const full = useCallback((p: FoundPlace) => (p.district || p.near !== p.name ? `${p.name}, ${where(p)}` : p.name), [where]);
+  const full = useCallback((p: FoundPlace) => (p.district || p.sector || p.near !== p.name ? `${p.name}, ${where(p)}` : p.name), [where]);
   return { where, full };
 }
 

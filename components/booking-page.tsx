@@ -1,34 +1,62 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useState } from "react";
+import Image from "next/image";
+import { useState, useSyncExternalStore, type PointerEvent } from "react";
 import BookingForm, { type MapRoute } from "@/components/booking-form";
-import { ArrowLeft, Car, Compass, Shield, Lock, MapPin } from "lucide-react";
-import { motion } from "framer-motion";
+import { ArrowLeft, Banknote, MapPin, MessageCircle } from "lucide-react";
+import { motion, useMotionValue, useReducedMotion, useSpring, useTransform } from "framer-motion";
 import { useFormatter, useTranslations } from "next-intl";
 import { Link } from "@/i18n/navigation";
+import { BrandLogo } from "@/components/chrome/brand-logo";
+import { PHOTOS } from "@/lib/brands/photos";
 import type { BookingBrand } from "@/lib/types";
 import type { ReservableExperience } from "@/lib/cms/site-data";
 
 /**
- * The full-screen booking page, for both brands: /movana/book (rides, transfers,
- * drivers, corporate) and /iwacu/reserve (tours, trips, packages, custom
- * itineraries). The form on the left, the route map on the right. Words:
- * Book (Movana) or Reserve (Iwacu); colours come from the brand's data-brand.
+ * The booking page, for both brands: /movana/book (rides, transfers, car hire,
+ * corporate) and /iwacu/reserve (tours, trips, packages, custom itineraries).
+ *
+ * Laptops: the brand's photo fills the window and moves a little with the mouse.
+ * The form is a sheet of frosted glass over it, edge to edge on the left. On the
+ * right is the photo with a short guide, and from the Route & time step the map.
+ * Phones: a plain page, with the photo above the first step and the map right
+ * under the places. Distance, drive time and price are always under the map.
+ *
+ * No words sit straight on the photo, so any picture works.
+ * Words: Book (Movana) or Reserve (Iwacu). Photos: lib/brands/photos.ts.
  */
-const FRAME: Record<BookingBrand, { messages: "Book" | "Reserve"; home: string; icon: typeof Car; background: string }> = {
-  movana: { messages: "Book", home: "/movana", icon: Car, background: "/backgrounds/nyungwe_sky.jpg" },
-  iwacu: { messages: "Reserve", home: "/iwacu", icon: Compass, background: "/backgrounds/akagera.jpg" },
+const FRAME: Record<BookingBrand, { messages: "Book" | "Reserve"; home: string; photo: string }> = {
+  movana: { messages: "Book", home: "/movana", photo: PHOTOS.movanaBooking },
+  iwacu: { messages: "Reserve", home: "/iwacu", photo: PHOTOS.iwacuBooking },
 };
+
+/** Frosted glass, laptops only. Secondary words are darker on it, to stay readable over any photo. */
+const GLASS =
+  "lg:border-white/60 lg:bg-white/85 lg:backdrop-blur-xl lg:backdrop-saturate-150 lg:[--color-muted-foreground:#444A56]";
+
+/** How far the photo moves from the middle, in px. Its extra edge (lg:-inset-6, 21px or more) must stay larger. */
+const DRIFT = 16;
+const SPRING = { stiffness: 60, damping: 20 };
+
+/** One picture for each point of the short guide ("how" in the messages). */
+const GUIDE_ICONS = [MapPin, Banknote, MessageCircle];
+
+/** Tailwind's lg: the map is beside the form from here, and under the places below it. */
+const LAPTOP = "(min-width: 1024px)";
+function subscribeLaptop(onChange: () => void) {
+  const media = window.matchMedia(LAPTOP);
+  media.addEventListener("change", onChange);
+  return () => media.removeEventListener("change", onChange);
+}
+const useIsLaptop = () => useSyncExternalStore(subscribeLaptop, () => window.matchMedia(LAPTOP).matches, () => false);
 
 function MapPlaceholder() {
   const t = useTranslations("Book");
 
   return (
-    <div className="w-full h-full bg-muted animate-pulse flex flex-col items-center justify-center">
-      <span className="text-xs font-bold uppercase tracking-widest text-muted-foreground">
-        {t("loadingMap")}
-      </span>
+    <div className="flex size-full animate-pulse items-center justify-center bg-muted">
+      <span className="text-sm font-bold text-muted-foreground">{t("loadingMap")}</span>
     </div>
   );
 }
@@ -40,95 +68,109 @@ const MapWidget = dynamic(() => import("@/components/ui/map-widget"), {
 
 export function BookingPage({ brand, experiences }: { brand: BookingBrand; experiences?: ReservableExperience[] }) {
   const frame = FRAME[brand];
-  const BrandIcon = frame.icon;
   const t = useTranslations(frame.messages);
+  const tForm = useTranslations("BookingForm");
   const format = useFormatter();
+  const laptop = useIsLaptop();
 
-  // The places and the measured road, from the form: the map never works out a road of its own.
-  const [route, setRoute] = useState<MapRoute>({ pickup: null, stops: [], dropoff: null, road: null });
-  const { road } = route;
+  // The places, the measured road and the price, from the form: the map never works out its own.
+  const [route, setRoute] = useState<MapRoute>({ pickup: null, stops: [], dropoff: null, road: null, step: 0, total: null });
+  const { road, step, total } = route;
+  const hasPlace = Boolean(route.pickup ?? route.dropoff ?? route.stops[0]);
   const minutes = road ? Math.max(5, Math.round(road.minutes / 5) * 5) : 0;
   const duration = minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, "0")}`;
 
+  // The mouse, from -1 to 1 across the window, and the soft light that follows it.
+  const still = useReducedMotion();
+  const mouseX = useMotionValue(0);
+  const mouseY = useMotionValue(0);
+  const photoX = useSpring(useTransform(mouseX, [-1, 1], [DRIFT, -DRIFT]), SPRING);
+  const photoY = useSpring(useTransform(mouseY, [-1, 1], [DRIFT, -DRIFT]), SPRING);
+  const lightX = useSpring(useTransform(mouseX, [-1, 1], ["0vw", "100vw"]), SPRING);
+  const lightY = useSpring(useTransform(mouseY, [-1, 1], ["0vh", "100vh"]), SPRING);
+
+  function followMouse(e: PointerEvent) {
+    if (still || e.pointerType !== "mouse" || !laptop) return;
+    mouseX.set((e.clientX / window.innerWidth) * 2 - 1);
+    mouseY.set((e.clientY / window.innerHeight) * 2 - 1);
+  }
+
+  const facts = road && [
+    { label: t("distance"), value: `${format.number(road.km, { maximumFractionDigits: 1 })} km` },
+    { label: t("estTime"), value: duration },
+    ...(total === null ? [] : [{ label: t("price"), value: `${format.number(total)} ${tForm("currency")}` }]),
+  ];
+
+  // The map, with the figures under it, so nothing covers the road.
+  const map = (
+    <div className="flex size-full flex-col">
+      <div className="relative isolate min-h-0 flex-1 bg-muted">
+        <MapWidget pickupCoords={route.pickup} stopCoords={route.stops} dropoffCoords={route.dropoff} routeCoords={road?.line} dragging={laptop} />
+      </div>
+      {facts && (
+        <dl className="flex shrink-0 justify-between gap-3 border-t border-border bg-card px-4 py-3 text-foreground lg:px-8 lg:py-4 short:px-6 short:py-3">
+          {facts.map((x) => (
+            <div key={x.label} className="min-w-0">
+              <dt className="text-sm font-semibold leading-tight text-foreground/80">{x.label}</dt>
+              <dd className="mt-0.5 whitespace-nowrap text-base font-extrabold leading-tight sm:text-xl lg:text-2xl">{x.value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </div>
+  );
+
   return (
     <div
-      className={`min-h-dvh flex flex-col bg-background bg-cover bg-center bg-no-repeat py-4 sm:py-6 lg:py-8 short:py-2 px-4 sm:px-6 lg:px-10 short:px-4`}
-      style={{
-        backgroundImage: `linear-gradient(rgba(10, 17, 40, 0.45), rgba(10, 17, 40, 0.45)), url('${frame.background}')`,
-      }}
+      onPointerMove={followMouse}
+      className="grid min-h-dvh grid-cols-1 grid-rows-[auto_auto_1fr] bg-card lg:grid-cols-2 lg:grid-rows-1 lg:bg-muted xl:grid-cols-[11fr_9fr] short:grid-cols-[3fr_2fr]"
     >
-      <h1 className="sr-only">{t("title")}</h1>
-
-      {/* HEADER */}
-      <div className="w-full max-w-[1800px] mx-auto flex items-center justify-between mb-4 sm:mb-6 short:mb-2 flex-shrink-0">
-           <Link href={frame.home} className="min-h-12 short:min-h-10 px-5 sm:px-6 py-3 short:py-2 rounded-full bg-white/95 backdrop-blur-sm ring-1 ring-black/5 shadow-lg shadow-black/10 hover:text-primary font-bold text-xs uppercase tracking-widest flex items-center gap-2 transition-all">
-             <ArrowLeft size={14} /> {t("back")}
-           </Link>
-           <div className="flex items-center gap-3 rounded-full bg-white/95 backdrop-blur-sm pl-2 pr-5 py-2 short:py-1 ring-1 ring-black/5 shadow-lg shadow-black/10">
-             <div className="w-8 h-8 rounded-full bg-primary flex items-center justify-center">
-                <BrandIcon size={14} className="text-primary-foreground" />
-             </div>
-             <span className="font-extrabold text-xs uppercase tracking-widest text-foreground">{t("brand")}</span>
-           </div>
+      {/* The form, as tall as it needs: the page scrolls. */}
+      <div className={`contents lg:z-10 lg:flex lg:min-w-0 lg:flex-col lg:border-r ${GLASS}`}>
+        <div className="flex items-center justify-between px-4 py-1 sm:px-10 sm:py-4 short:px-6 short:py-1">
+          <Link href={frame.home} className="-ml-3 inline-flex min-h-12 items-center gap-2 rounded-full px-3 text-sm font-extrabold text-foreground transition-colors hover:bg-muted/60 short:min-h-10">
+            <ArrowLeft className="size-4" aria-hidden="true" /> {t("back")}
+          </Link>
+          <span className="[&_img]:object-right"><BrandLogo brand={brand} tone="dark" preload /></span>
+        </div>
+        <div className="order-3 min-w-0 flex-1 lg:order-none">
+          <h1 className="sr-only">{t("title")}</h1>
+          <BookingForm
+            onRouteUpdate={setRoute}
+            brand={brand}
+            experiences={experiences}
+            map={!laptop && hasPlace && <div className="h-80 overflow-hidden rounded-2xl border border-border sm:h-96">{map}</div>}
+          />
+        </div>
       </div>
 
-      {/* SPLIT LAYOUT — on large screens the card fills the screen at least: the form steps
-          on the left, as tall as they need (the page scrolls), and the map stays in view
-          on the right. On phones the map is a short preview above the form. */}
-      <div className="w-full max-w-[1800px] mx-auto flex-1 grid grid-cols-1 lg:grid-cols-2 short:grid-cols-[3fr_2fr] gap-0 rounded-2xl lg:overflow-clip ring-1 ring-black/5 shadow-2xl shadow-black/30 bg-card">
-          
-          {/* LEFT: FORM */}
-          <div className="order-2 lg:order-1 h-full min-w-0 lg:border-r border-border">
-             <BookingForm onRouteUpdate={setRoute} brand={brand} experiences={experiences} />
-          </div>
+      {/* The photo, then the map. Phones: the photo, on the first step only. */}
+      <div className={`relative order-2 h-24 overflow-hidden sm:h-64 lg:sticky lg:top-0 lg:order-none lg:flex lg:h-dvh lg:flex-col lg:overflow-visible ${step > 0 ? "max-lg:hidden" : ""}`}>
+        <motion.div style={{ x: photoX, y: photoY }} className="absolute inset-0 lg:fixed lg:-inset-6">
+          <Image src={frame.photo} alt="" fill preload sizes="(min-width: 1024px) 75vw, 100vw" className="object-cover" />
+        </motion.div>
+        <motion.div aria-hidden="true" style={{ x: lightX, y: lightY }} className="pointer-events-none fixed left-0 top-0 hidden lg:block">
+          <div className="size-[44rem] -translate-x-1/2 -translate-y-1/2 bg-[radial-gradient(closest-side,rgb(255_255_255/0.45),transparent)]" />
+        </motion.div>
 
-          {/* RIGHT: MAP */}
-          <div className="order-1 lg:order-2 relative isolate h-56 sm:h-72 lg:h-full lg:max-h-dvh lg:sticky lg:top-0 overflow-hidden rounded-t-2xl lg:rounded-none bg-muted/40">
-             <MapWidget pickupCoords={route.pickup} stopCoords={route.stops} dropoffCoords={route.dropoff} routeCoords={road?.line} />
-             
-             {/* SQUARE HUD (Clean White Box) */}
-             {/* Phones: one short line, so the road stays visible. */}
-             {road && (
-               <p className="lg:hidden absolute top-2 right-2 z-[1000] rounded-full bg-white/95 px-3 py-1.5 text-sm font-extrabold text-foreground shadow-md">
-                 {format.number(road.km, { maximumFractionDigits: 1 })} km · {duration}
-               </p>
-             )}
-             {road && (
-               <motion.div 
-                 initial={{ opacity: 0, x: 20 }} 
-                 animate={{ opacity: 1, x: 0 }} 
-                 className="hidden lg:block absolute top-0 right-0 z-[1000] bg-white/95 backdrop-blur-sm p-4 lg:p-8 min-w-[150px] lg:min-w-[240px] border-l border-b border-border rounded-bl-2xl"
-               >
-                  <div className="flex flex-col gap-3 lg:gap-6">
-                    <div>
-                      <p className="text-xs uppercase font-bold text-muted-foreground tracking-widest mb-2">{t("estTime")}</p>
-                      <div className="flex items-center gap-3">
-                         <div className="w-1.5 lg:w-2 h-6 lg:h-8 rounded-full bg-primary" /> {/* Copper Accent Bar */}
-                         <p className="text-2xl lg:text-4xl font-extrabold text-foreground tracking-tighter">
-                           {duration}
-                         </p>
-                      </div>
-                    </div>
-                    <div className="h-[1px] bg-muted/70 w-full" />
-                    <div>
-                      <p className="text-xs uppercase font-bold text-muted-foreground tracking-widest mb-2">{t("distance")}</p>
-                      <div className="flex items-center gap-2">
-                         <MapPin className="w-4 h-4 text-primary" />
-                         <p className="text-lg font-bold text-muted-foreground">
-                           {`${format.number(road.km, { maximumFractionDigits: 1 })} km`}
-                         </p>
-                      </div>
-                    </div>
-                 </div>
-               </motion.div>
-             )}
-          </div>
-      </div>
-
-      {/* FOOTER */}
-      <div className="w-full max-w-[1800px] mx-auto mt-4 sm:mt-6 flex-shrink-0 flex short:hidden justify-between items-center opacity-80">
-         <span className="text-xs font-extrabold uppercase tracking-widest text-white">{t("copyright", { year: new Date().getFullYear() })}</span>
-         <div className="flex gap-4 text-white"><Shield size={14}/><Lock size={14}/></div>
+        {/* The booking guide stays on top, above the photo and then the map (Lionel, 27 Dec 2026). */}
+        <ol className={`relative hidden shrink-0 grid-cols-3 gap-3 px-8 py-5 text-foreground lg:grid lg:border-b short:px-6 short:py-3 ${GLASS}`}>
+          {(t.raw("how") as { title: string; text: string }[]).map(({ title, text }, i, all) => {
+            const Icon = GUIDE_ICONS[i];
+            return (
+              <li key={i} className="min-w-0">
+                {/* The line leads from one point to the next. */}
+                <span aria-hidden="true" className="flex items-center gap-3">
+                  <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground"><Icon className="size-[1.125rem]" /></span>
+                  {i < all.length - 1 && <span className="h-0.5 flex-1 rounded-full bg-primary/20" />}
+                </span>
+                <span className="mt-2 block text-sm font-extrabold leading-tight">{title}</span>
+                <span className="mt-0.5 block text-sm leading-tight text-foreground/80">{text}</span>
+              </li>
+            );
+          })}
+        </ol>
+        {laptop && (hasPlace || step > 0) && <div className="relative min-h-0 flex-1">{map}</div>}
       </div>
     </div>
   );

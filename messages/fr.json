@@ -2615,21 +2615,22 @@
     "mapLabel": "Carte de l’itinéraire",
     "estTime": "Durée estimée",
     "distance": "Distance",
-    "copyright": "SURA Essence © {year}"
+    "price": "Prix",
+    "how": [
+      { "title": "Votre trajet", "text": "Lieux, date, passagers" },
+      { "title": "Voyez le prix", "text": "Ou demandez-le" },
+      { "title": "Par WhatsApp", "text": "Notre équipe confirme" }
+    ]
   },
   "BookingForm": {
     "tabs": [
       {
         "id": "city",
-        "label": "Ville"
+        "label": "Réserver un trajet"
       },
       {
         "id": "hourly",
-        "label": "Chauffeur privé"
-      },
-      {
-        "id": "self",
-        "label": "Sans chauffeur"
+        "label": "Louer une voiture"
       },
       {
         "id": "corporate",
@@ -2704,7 +2705,6 @@
     },
     "seats": "{count, plural, one {# place} other {# places}}",
     "chauffeurOnlyBadge": "Avec chauffeur uniquement",
-    "serviceGroupLabel": "Type de service",
     "cityRide": "Course en ville",
     "serviceTypes": [
       {
@@ -2731,7 +2731,20 @@
       "privateHint": "Réservé · 3 h minimum",
       "cabExplain": "Un seul trajet, d’un lieu à un autre. Le prix suit la distance, chauffeur et carburant inclus. Idéal pour les courts trajets, jusqu’à {km} km de Kigali.",
       "privateExplain": "Une voiture et un chauffeur réservés pour vous, pour {hours} heures au moins. Le carburant est inclus et, hors de Kigali, le retour du chauffeur aussi. Idéal pour plusieurs arrêts, des bagages ou la campagne. À plus de {km} km de Kigali, tous les trajets sont privés.",
-      "cabUnavailable": "Le véhicule {vehicle} n’est pas proposé en taxi : il est réservé en course privée."
+      "airportHint": "Arrivée ou départ",
+      "cabTitle": "Nous choisissons la voiture",
+      "cabPromise": "Tout type de voiture adapté à votre groupe peut venir. Vous payez le prix affiché, même si une plus grande voiture vient.",
+      "cabCar": "Toute voiture pour {count, plural, one {# personne} other {# personnes}}",
+      "cabFull": "Un taxi prend jusqu’à {max} personnes. Au-delà, réservez un trajet privé.",
+      "nowPrivate": "Ce trajet va à plus de {km} km de Kigali : c’est donc un trajet privé. Le prix est pour cette voiture : {vehicle}.",
+      "chooseCar": "Choisir une autre voiture"
+    },
+    "hireMode": {
+      "label": "Qui conduit ?",
+      "with": "Nous conduisons",
+      "withHint": "Voiture avec chauffeur",
+      "self": "Vous conduisez",
+      "selfHint": "Sans chauffeur"
     },
     "driverMode": {
       "label": "Chauffeur",
@@ -2856,10 +2869,11 @@
     },
     "area": {
       "label": "Où se passe votre trajet ?",
+      "choose": "À choisir",
       "kigali": "À Kigali",
       "kigaliHint": "Ville et aéroport",
       "country": "Hors de Kigali",
-      "countryHint": "À la campagne",
+      "countryHint": "Partout au Rwanda",
       "change": "Passer à « {area} »",
       "wrong": {
         "kigali": "Ces lieux sont à Kigali, et vous avez choisi Hors de Kigali.",
@@ -2898,14 +2912,14 @@
       "reverseFailed": "Impossible de déterminer votre adresse. Saisissez-la plutôt à la main.",
       "locationDenied": "L’accès à votre position a été refusé.",
       "locationFailed": "Nous n’avons pas trouvé votre position. Saisissez plutôt votre lieu de départ.",
-      "outsideRwanda": "Vous semblez être hors du Rwanda. Saisissez plutôt votre lieu de prise en charge."
+      "outsideRwanda": "Votre navigateur vous situe hors du Rwanda. Un VPN ou un ordinateur sans GPS peut en être la cause. Saisissez plutôt votre lieu de prise en charge."
     },
     "currentLocation": "Position actuelle",
     "whatsapp": {
       "header": "🚗 *Demande de réservation SURA Movana*",
       "empty": "—",
       "service": "📋 *Service*",
-      "serviceCity": "Ville — {type}",
+      "serviceCity": "Trajet — {type}",
       "serviceHourly": "Chauffeur privé ({hours} h)",
       "serviceCountry": "Excursion — {trip}",
       "vehicle": "🚘 *Véhicule*",
@@ -2938,6 +2952,7 @@
     },
     "steps": {
       "label": "Étapes de réservation",
+      "ride": "Course",
       "vehicle": "Véhicule",
       "route": "Trajet et horaire",
       "details": "Contact",
@@ -3058,7 +3073,9 @@
         "transport": "Arrêt de bus",
         "road": "Rue",
         "shop": "Commerce",
-        "park": "Parc"
+        "park": "Parc",
+        "hill": "Colline",
+        "zone": "Zone, son centre"
       }
     },
     "road": "{km} km, environ {time}",
@@ -3067,6 +3084,7 @@
     "noPrice": {
       "choose": "Choisissez le départ et la destination dans la liste pour voir le prix",
       "hirePlace": "Choisissez où vous allez pour voir le prix",
+      "when": "Choisissez la date et l’heure pour voir le prix",
       "airport": "Choisissez l’aéroport comme départ ou destination, ou utilisez « {service} »",
       "returnDate": "Ajoutez vos dates d’aller et de retour pour voir le prix",
       "measuring": "Calcul de la distance…",
@@ -5186,8 +5204,48 @@
           "fleet": "Nos véhicules, leur capacité et leurs tarifs",
           "tripAlerts": "Routes, frontières et prix du carburant avant de partir"
         },
-        "quoteTitle": "Obtenez un tarif en direct",
-        "quoteSubtitle": "Choisissez votre trajet et voyez le prix tout de suite, puis envoyez votre demande en quelques minutes."
+        "ride": {
+          "title": "De quoi avez-vous besoin ?",
+          "subtitle": "Choisissez une option pour voir comment cela se passe. Lieux, horaires et prix à la page suivante.",
+          "types": "Type de trajet",
+          "names": {
+            "private": "Trajet privé",
+            "hourly": "Avec chauffeur",
+            "self": "Sans chauffeur"
+          },
+          "book": "Réserver un trajet",
+          "about": "Si vous choisissez {type}",
+          "people": "Personnes",
+          "peopleMax": "Jusqu’à {max}",
+          "fewer": "Une personne de moins",
+          "more": "Une personne de plus",
+          "airport": [
+            "Un chauffeur vient vous chercher à l’aéroport, ou vous y conduit.",
+            "Un prix fixe par type de voiture à Kigali et aux alentours, chauffeur et carburant inclus.",
+            "Vous choisissez le type de voiture et indiquez votre numéro de vol."
+          ],
+          "cab": [
+            "Tout type de voiture disponible peut venir : nous en choisissons une adaptée à votre groupe.",
+            "Un seul trajet, jusqu’à {km} km de Kigali. Au-delà, c’est un trajet privé.",
+            "Le prix suit la distance, chauffeur et carburant inclus."
+          ],
+          "private": [
+            "Une voiture et un chauffeur réservés pour vous, {hours} heures au moins, carburant inclus.",
+            "Vous choisissez le type de voiture.",
+            "Idéal pour plusieurs arrêts, des bagages ou une longue route. Départ de n’importe quelle ville."
+          ],
+          "hourly": [
+            "Une voiture et un chauffeur restent avec vous de {min} à {max} heures.",
+            "Vous choisissez le type de voiture et le nombre d’heures.",
+            "À Kigali ou ailleurs, carburant inclus."
+          ],
+          "self": [
+            "Vous conduisez : à l’heure à Kigali, à la journée en dehors.",
+            "Vous choisissez le type de voiture. Le carburant estimé est compris dans le prix.",
+            "Une caution remboursable de {caution} RWF est à part. Elle vous est rendue au retour de la voiture."
+          ],
+          "privateTypes": "Quel type de trajet privé ?"
+        }
       },
       "meta": {
         "airportTransfers": {
@@ -5475,7 +5533,12 @@
     "mapLabel": "Carte de l’itinéraire",
     "estTime": "Durée estimée",
     "distance": "Distance",
-    "copyright": "SURA Essence © {year}"
+    "price": "Prix",
+    "how": [
+      { "title": "Votre projet", "text": "Journée ou voyage" },
+      { "title": "Voyez le prix", "text": "Ou demandez-le" },
+      { "title": "Par WhatsApp", "text": "Notre équipe confirme" }
+    ]
   },
   "ReserveConfirmation": {
     "loading": "Chargement de la confirmation…",
@@ -6202,7 +6265,7 @@
         "guests": "Choisissez une nationalité et ajoutez au moins un voyageur de 6 ans ou plus.",
         "tooMany": "Ce groupe demande une organisation plus grande. Contactez-nous pour un devis Premium.",
         "date": "Choisissez une date.",
-        "pickup": "Indiquez où venir vous chercher.",
+        "pickup": "Choisissez votre lieu de prise en charge dans la liste, ou touchez-le sur la carte.",
         "vehicleSeats": "Ce véhicule est trop petit pour votre groupe. Choisissez-en un plus grand ou contactez-nous.",
         "name": "Saisissez votre nom.",
         "phone": "Saisissez un numéro de téléphone valide.",

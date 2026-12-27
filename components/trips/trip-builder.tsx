@@ -50,7 +50,8 @@ async function placeName([lat, lon]: [number, number]): Promise<string> {
     const res = await fetch(`https://photon.komoot.io/reverse?lat=${lat}&lon=${lon}`);
     const props = (await res.json()).features?.[0]?.properties as Record<string, string> | undefined;
     if (!props) return fallback;
-    return [props.name, props.street, props.district ?? props.city].filter(Boolean).join(", ") || fallback;
+    // With the district (in Kigali "district", elsewhere "county"): many places share a name.
+    return [...new Set([props.name, props.street, props.district ?? props.city, props.county].filter(Boolean))].join(", ") || fallback;
   } catch {
     return fallback;
   }
@@ -303,7 +304,8 @@ export function TripBuilder({ tripId, rates, pricing, heroImage, recap = true, a
       if (!date) return t("errors.date");
       // The same checks as the server (readTripSelection in lib/trips.ts).
       if (!startsInTime(date, pickupTime)) return t("errors.leadTime", { hours: TRIP_LEAD_HOURS });
-      if (pickupPlace.trim().length < 3) return t("errors.pickup");
+      // A name alone can be two places: only one from the list, the phone's location or the pin will do.
+      if (pickupPlace.trim().length < 3 || !pickupCoords) return t("errors.pickup");
     }
     if (id === "vehicle" && !q.fits) return t("errors.vehicleSeats");
     // Where the park entry comes with the activity, the activity is the visit.
@@ -816,7 +818,7 @@ export function TripBuilder({ tripId, rates, pricing, heroImage, recap = true, a
               </select>
             </div>
             <div className="space-y-2 sm:col-span-2">
-              <OSMInput key={mapPicks} label={t("fields.pickup")} icon={MapPin} showGPS defaultValue={pickupPlace}
+              <OSMInput key={mapPicks} label={t("fields.pickup")} icon={MapPin} showGPS defaultValue={pickupPlace} mustChoose={{ chosen: pickupCoords !== null }}
                 onType={(text) => { latestPick.current = null; setPickupCoords(null); setPickupPlace(text); }}
                 onSelect={(spot, name) => { latestPick.current = spot; setPickupCoords(spot); setPickupPlace(name); setError(null); }} />
               <div className="relative isolate h-52 overflow-hidden rounded-xl border border-border bg-muted/40">

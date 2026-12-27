@@ -3,15 +3,16 @@ import Image from "next/image";
 import { ArrowRight } from "lucide-react";
 import { getTranslations, setRequestLocale } from "next-intl/server";
 import { Link } from "@/i18n/navigation";
+import { PHOTOS } from "@/lib/brands/photos";
 import { getIcon } from "@/lib/icons";
 import PricingSection from "@/components/pricing-section";
 import { LeadMagnet } from "@/components/lead-magnet";
-import BookingForm from "@/components/booking-form";
+import { RidePicker } from "@/components/ride-picker";
 import { Testimonials } from "@/components/testimonials";
 
 /*
- * The SURA Movana home: the brand line and the short version of the booking form
- * (it opens /movana/book filled in), one card per Movana page, the fleet and rates, the arrival guide and guest stories.
+ * The SURA Movana home: the brand line and a short card that explains each kind of ride
+ * (it opens /movana/book with the choices filled in), one card per Movana page, the fleet and rates, the arrival guide and guest stories.
  */
 
 // Card order, link and icon. Words: Brands.movana.nav.<id> and Brands.movana.home.cards.<id>.
@@ -22,9 +23,6 @@ const CARDS = [
   { id: "fleet", href: "/movana/fleet", icon: "banknote" },
   { id: "tripAlerts", href: "/movana/trip-alerts", icon: "alertTriangle" },
 ] as const;
-
-// PICTURE, for Lionel to place: the full-screen photo behind this page's top. File lives in public/.
-const HERO_IMAGE = "/backgrounds/aerial-view.jpg";
 
 type Props = { params: Promise<{ locale: string }> };
 
@@ -42,35 +40,20 @@ export default async function MovanaHomePage({ params }: Props) {
 
   return (
     <>
-      {/* A full-screen photo under the transparent header. Only the photo's box clips, so place suggestions can hang below the card. */}
-      <section className="relative z-10 flex min-h-svh flex-col justify-center bg-foreground text-white pt-[calc(var(--header-h)+2rem)] pb-16 md:pb-24">
+      {/* A full-screen photo under the transparent header. The ride card fits a laptop window without scrolling. */}
+      <section className="relative z-10 flex min-h-svh flex-col justify-center bg-foreground text-white pt-[calc(var(--header-h)+1rem)] pb-6 md:pt-[calc(var(--header-h)+1.5rem)] md:pb-12 short:pt-[calc(var(--header-h)+0.5rem)] short:pb-6">
         <div aria-hidden="true" className="absolute inset-0 overflow-hidden">
-          <Image src={HERO_IMAGE} alt="" fill preload sizes="100vw" className="object-cover" />
+          <Image src={PHOTOS.movanaHome} alt="" fill preload sizes="100vw" className="object-cover" />
           <div className="absolute inset-0 bg-gradient-to-r from-black/70 via-black/35 to-black/25" />
         </div>
-        <div className="relative w-full max-w-[1400px] mx-auto px-6 md:px-10 grid gap-10 lg:grid-cols-2 lg:gap-12 lg:items-center">
-          <div className="flex min-w-0 flex-col gap-6">
-            <span className="text-xs font-extrabold uppercase tracking-widest text-secondary">{t("home.eyebrow")}</span>
-            <h1 className="font-display text-4xl md:text-6xl [@media(max-height:760px)]:text-4xl font-medium tracking-[-0.01em] leading-[1.05] max-w-4xl">{t("home.title")}</h1>
-            <p className="text-base md:text-lg text-white/90 max-w-2xl">{t("home.intro")}</p>
-            <div>
-              <Link
-                href="/movana/book"
-                className="inline-flex min-h-12 items-center gap-3 px-6 py-3 rounded-2xl bg-primary-on-dark text-primary-on-dark-foreground hover:bg-card hover:text-foreground text-xs font-extrabold uppercase tracking-widest transition-colors"
-              >
-                {t("nav.book")} <ArrowRight size={16} aria-hidden="true" />
-              </Link>
-            </div>
+        <div className="relative w-full max-w-[1400px] mx-auto px-4 md:px-10 grid gap-5 md:gap-8 lg:grid-cols-2 lg:gap-12 lg:items-center">
+          <div className="flex min-w-0 flex-col gap-4 md:gap-6">
+            {/* Phones: only the headline, so the choices show without scrolling. */}
+            <span className="hidden sm:block text-xs font-extrabold uppercase tracking-widest text-secondary">{t("home.eyebrow")}</span>
+            <h1 className="font-display text-3xl sm:text-4xl md:text-5xl short:text-4xl font-medium tracking-[-0.01em] leading-[1.05] max-w-4xl">{t("home.title")}</h1>
+            <p className="hidden sm:block text-base md:text-lg text-white/90 max-w-2xl">{t("home.intro")}</p>
           </div>
-
-          {/* The short booking form. Nothing here clips, so place suggestions can hang below the card. */}
-          <div className="flex min-w-0 flex-col gap-4">
-            <div className="flex flex-col gap-1">
-              <h2 className="text-2xl md:text-3xl font-medium tracking-[-0.01em]">{t("home.quoteTitle")}</h2>
-              <p className="text-sm md:text-base text-white/90">{t("home.quoteSubtitle")}</p>
-            </div>
-            <BookingForm short brand="movana" />
-          </div>
+          <RidePicker />
         </div>
       </section>
 

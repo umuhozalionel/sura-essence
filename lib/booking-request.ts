@@ -10,6 +10,8 @@
  */
 import {
   DEFAULT_PRICING,
+  DEFAULT_VEHICLE,
+  VEHICLES,
   getDestination,
   getVehicle,
   holidayPricing,
@@ -175,6 +177,24 @@ export const isPast = ({ date, time }: Schedule, now = Date.now()): boolean =>
 
 /** Where the customer says the ride goes: it's asked first on Movana's form. */
 export type RideArea = "kigali" | "country";
+
+/** What the Movana home asks first (components/ride-picker.tsx). */
+export type RideNeed = "airport" | "cab" | "private" | "hourly" | "self";
+
+/** The classes on sale for it: no coach as a cab, and only cars the customer may drive for self-drive. */
+const carsFor = (need: RideNeed, cfg: PricingConfig) =>
+  VEHICLES.filter((v) => isOffered(v.id, cfg) && (need !== "cab" || v.cab !== null) && (need !== "self" || v.selfDrive));
+
+export const mostPeople = (need: RideNeed, cfg: PricingConfig = DEFAULT_PRICING): number =>
+  Math.max(1, ...carsFor(need, cfg).map((v) => v.maxPassengers));
+
+/** The smallest car that seats everyone, and the cheapest of that size: where the booking form starts. */
+export function smallestCarFor(need: RideNeed, people: number, cfg: PricingConfig = DEFAULT_PRICING): VehicleId {
+  const [car] = carsFor(need, cfg)
+    .filter((v) => v.maxPassengers >= people)
+    .sort((a, b) => a.maxPassengers - b.maxPassengers || cfg.vehicleRates[a.id].basePrice - cfg.vehicleRates[b.id].basePrice);
+  return car?.id ?? DEFAULT_VEHICLE;
+}
 
 /** Where the chosen places really are. null: not enough of them yet to tell. */
 export function areaOf(f: Pick<PricingFields, "service" | "leavesKigali" | "pickup" | "stops" | "dropoff">, cfg: PricingConfig = DEFAULT_PRICING): RideArea | null {
@@ -519,7 +539,7 @@ export function toBookingInput(
 ) {
   const extras = [
     `Booked on the website · ${r.service === "hourly" && !r.withDriver ? "Self-drive car" : SERVICE_NAMES[r.service]}`,
-    r.rideMode ? `Ride type: ${r.rideMode === "cab" ? "Cab" : "Private"}` : null,
+    r.rideMode === "cab" ? `Ride type: Cab. Any car that seats ${r.passengers} may come, at the same price.` : r.rideMode ? "Ride type: Private" : null,
     r.hours ? `Hours: ${r.hours}` : null,
     r.days && r.days > 1 ? `Days: ${r.days}` : null,
     r.flightNumber ? `Flight: ${r.flightNumber}` : null,

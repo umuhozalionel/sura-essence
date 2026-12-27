@@ -21,6 +21,8 @@ interface MapWidgetProps {
   dropoffCoords?: [number, number] | null;
   stopCoords?: [number, number][];
   routeCoords?: [number, number][];
+  /** false on phones, where a finger on the map has to scroll the page. Two fingers still zoom. */
+  dragging?: boolean;
 }
 
 function MapUpdater({ pickup, dropoff, line }: { pickup: [number, number] | null; dropoff: [number, number] | null; line: [number, number][] }) {
@@ -44,7 +46,7 @@ function MapUpdater({ pickup, dropoff, line }: { pickup: [number, number] | null
 
 const NO_LINE: [number, number][] = [];
 
-export default function MapWidget({ pickupCoords, dropoffCoords, stopCoords, routeCoords = NO_LINE }: MapWidgetProps) {
+export default function MapWidget({ pickupCoords, dropoffCoords, stopCoords, routeCoords = NO_LINE, dragging = true }: MapWidgetProps) {
   const t = useTranslations("BookingForm");
   const isMounted = useIsClient();
 
@@ -54,7 +56,8 @@ export default function MapWidget({ pickupCoords, dropoffCoords, stopCoords, rou
     <div className="w-full h-full relative overflow-hidden">
       <MapContainer 
         center={[-1.9441, 30.0619]} 
-        zoom={13} 
+        zoom={13}
+        dragging={dragging}
         style={{ height: "100%", width: "100%", zIndex: 1 }}
       >
         {/* OpenStreetMap standard tiles: free, no API key. Keep the attribution (required by the OSM tile usage policy). */}

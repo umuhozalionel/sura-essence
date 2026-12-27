@@ -2615,21 +2615,22 @@
     "mapLabel": "Route map",
     "estTime": "Est. time",
     "distance": "Distance",
-    "copyright": "SURA Essence © {year}"
+    "price": "Price",
+    "how": [
+      { "title": "Tell us your ride", "text": "Places, date and people" },
+      { "title": "See the price", "text": "Or ask us for one" },
+      { "title": "Send on WhatsApp", "text": "Our team confirms it" }
+    ]
   },
   "BookingForm": {
     "tabs": [
       {
         "id": "city",
-        "label": "City"
+        "label": "Book a ride"
       },
       {
         "id": "hourly",
-        "label": "Driver hire"
-      },
-      {
-        "id": "self",
-        "label": "Self-drive"
+        "label": "Hire a car"
       },
       {
         "id": "corporate",
@@ -2704,7 +2705,6 @@
     },
     "seats": "{count, plural, one {# seat} other {# seats}}",
     "chauffeurOnlyBadge": "Chauffeur only",
-    "serviceGroupLabel": "Service type",
     "cityRide": "City ride",
     "serviceTypes": [
       {
@@ -2731,7 +2731,20 @@
       "privateHint": "Reserved · 3 h minimum",
       "cabExplain": "One trip from one place to another. The price follows the distance, with the driver and fuel included. Best for short rides, up to {km} km from Kigali.",
       "privateExplain": "A car and driver reserved for you, for at least {hours} hours. Fuel is included, and outside Kigali the driver’s way back too. Best for several stops, luggage or the countryside. Further than {km} km from Kigali, every ride is private.",
-      "cabUnavailable": "The {vehicle} isn't offered as a cab, so it's booked as a private ride."
+      "airportHint": "Pickup or drop-off",
+      "cabTitle": "We pick the car for you",
+      "cabPromise": "Any type of car that seats your group may come. You pay the price you see, even if a bigger car comes.",
+      "cabCar": "Any car that seats {count}",
+      "cabFull": "A cab takes up to {max} people. For more, book a private ride.",
+      "nowPrivate": "This trip goes further than {km} km from Kigali, so it’s a private ride. The price is for this car: {vehicle}.",
+      "chooseCar": "Choose another car"
+    },
+    "hireMode": {
+      "label": "Who drives?",
+      "with": "We drive you",
+      "withHint": "Car with a driver",
+      "self": "You drive",
+      "selfHint": "Self-drive car"
     },
     "driverMode": {
       "label": "Driver",
@@ -2856,10 +2869,11 @@
     },
     "area": {
       "label": "Where is your ride?",
+      "choose": "Choose one",
       "kigali": "Inside Kigali",
       "kigaliHint": "City and airport",
       "country": "Countryside",
-      "countryHint": "Outside Kigali",
+      "countryHint": "Anywhere in Rwanda",
       "change": "Change to {area}",
       "wrong": {
         "kigali": "These places are in Kigali, and you chose Countryside.",
@@ -2898,14 +2912,14 @@
       "reverseFailed": "Could not determine your address. Try typing it instead.",
       "locationDenied": "Location access was denied.",
       "locationFailed": "We couldn’t find your location. Type your pickup place instead.",
-      "outsideRwanda": "You seem to be outside Rwanda. Type your pickup place instead."
+      "outsideRwanda": "Your browser says you’re outside Rwanda. A VPN or a laptop without GPS can cause this. Type your pickup place instead."
     },
     "currentLocation": "Current location",
     "whatsapp": {
       "header": "🚗 *SURA Movana booking request*",
       "empty": "—",
       "service": "📋 *Service*",
-      "serviceCity": "City — {type}",
+      "serviceCity": "Ride — {type}",
       "serviceHourly": "Driver hire ({hours}h)",
       "serviceCountry": "Country trip — {trip}",
       "vehicle": "🚘 *Vehicle*",
@@ -2938,6 +2952,7 @@
     },
     "steps": {
       "label": "Booking steps",
+      "ride": "Your ride",
       "vehicle": "Vehicle",
       "route": "Route & time",
       "details": "Your details",
@@ -3058,7 +3073,9 @@
         "transport": "Bus stop",
         "road": "Road",
         "shop": "Shop",
-        "park": "Park"
+        "park": "Park",
+        "hill": "Hill",
+        "zone": "Area, its centre"
       }
     },
     "road": "{km} km, about {time}",
@@ -3067,6 +3084,7 @@
     "noPrice": {
       "choose": "Choose your pickup and destination from the list to see the price",
       "hirePlace": "Choose where you’re going to see the price",
+      "when": "Choose your date and time to see the price",
       "airport": "Choose the airport as pickup or destination, or use {service}",
       "returnDate": "Add your travel and return dates to see the price",
       "measuring": "Measuring the road…",
@@ -5186,8 +5204,48 @@
           "fleet": "Our cars, what each one carries and what it costs",
           "tripAlerts": "Roads, borders and fuel prices before you set off"
         },
-        "quoteTitle": "Get a live fare",
-        "quoteSubtitle": "Pick your trip and see the price now, then send your request in a few minutes."
+        "ride": {
+          "title": "What do you need?",
+          "subtitle": "Pick one to see what happens. Your places, times and price come on the next page.",
+          "types": "Type of ride",
+          "names": {
+            "private": "Private ride",
+            "hourly": "Driver hire",
+            "self": "Self-drive"
+          },
+          "book": "Book a ride",
+          "about": "If you pick {type}",
+          "people": "How many people?",
+          "peopleMax": "Up to {max}",
+          "fewer": "One person fewer",
+          "more": "One more person",
+          "airport": [
+            "A driver picks you up at the airport, or takes you there.",
+            "One fixed price for each type of car in and around Kigali, with driver and fuel included.",
+            "You choose the type of car, and add your flight number."
+          ],
+          "cab": [
+            "Any type of car that’s available may come: we pick one that suits your group.",
+            "One trip, up to {km} km from Kigali. Further than that, it’s a private ride.",
+            "The price follows the distance, with driver and fuel included."
+          ],
+          "private": [
+            "A car and driver reserved for you, for at least {hours} hours. Fuel is included.",
+            "You choose the type of car.",
+            "Best for several stops, luggage and long roads. You can start in any town."
+          ],
+          "hourly": [
+            "A car and driver stay with you for {min} to {max} hours.",
+            "You choose the type of car and the number of hours.",
+            "In Kigali or out of town, with fuel included."
+          ],
+          "self": [
+            "You drive: by the hour in Kigali, by the day outside it.",
+            "You choose the type of car. Estimated fuel is in the price.",
+            "A refundable caution of {caution} RWF is separate. You get it back when you return the car."
+          ],
+          "privateTypes": "What kind of private ride?"
+        }
       },
       "meta": {
         "airportTransfers": {
@@ -5475,7 +5533,12 @@
     "mapLabel": "Route map",
     "estTime": "Est. time",
     "distance": "Distance",
-    "copyright": "SURA Essence © {year}"
+    "price": "Price",
+    "how": [
+      { "title": "Tell us your plan", "text": "Your day or trip" },
+      { "title": "See the price", "text": "Or ask us for one" },
+      { "title": "Send on WhatsApp", "text": "Our team confirms it" }
+    ]
   },
   "ReserveConfirmation": {
     "loading": "Loading confirmation…",
@@ -6202,7 +6265,7 @@
         "guests": "Choose a nationality and add at least one guest aged 6 or over.",
         "tooMany": "This group needs a bigger plan. Please contact us for a Premium quote.",
         "date": "Choose a date.",
-        "pickup": "Tell us where to pick you up.",
+        "pickup": "Choose your pickup place from the list, or tap it on the map.",
         "vehicleSeats": "This vehicle is too small for your group. Choose a bigger one or contact us.",
         "name": "Enter your name.",
         "phone": "Enter a valid phone number.",
